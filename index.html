@@ -1,0 +1,3731 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>NEPONG</title>
+    <style>
+        /* Монохромная палитра исходного NEPONG: белый/серый/чёрный + красный акцент.
+           Тёмная тема — обычная. Светлая (body.light): чёрный → белый, белый → красный.
+           Имена ключей прежние (cyan/pink/...), чтобы не трогать все места использования.
+           Красный акцент в светлой теме уходит в чёрный: иначе в «Двух игроках» и «Дуэли»
+           ракетки и очки перестают различаться. Яркие плитки Арканоида темой не меняются */
+        :root {
+            --neon-cyan: #fff;             /* основной белый → в светлой красный */
+            --neon-pink: #e33;             /* красный акцент → в светлой чёрный */
+            --neon-purple: #888;           /* нейтральное серое свечение */
+            --neon-yellow: #fff;           /* подсказки: <b> в #hint */
+            --neon-green: #bbb;            /* светло-серый → в светлой тёмно-серый */
+            --bg-deep: #0a0a0a;            /* фон страницы → в светлой белый */
+            --ink-rgb: 255,255,255;        /* основной цвет в триплете — для rgba() */
+            --ink: #fff;                   /* основной цвет текста */
+            --paper-rgb: 10,10,10;         /* фон поля и оверлеев в триплете */
+            --btn-hover-bg: #fff;          /* кнопка под курсором */
+            --btn-hover-fg: #111;
+            --field-inset: rgba(0,0,0,0.6); /* внутренняя тень поля */
+        }
+
+        body.light {
+            --neon-cyan: #e33;
+            --neon-pink: #111;
+            --neon-purple: #777;
+            --neon-yellow: #e33;
+            --neon-green: #555;
+            --bg-deep: #fff;
+            --ink-rgb: 238,51,51;
+            --ink: #e33;
+            --paper-rgb: 255,255,255;
+            --btn-hover-bg: #e33;
+            --btn-hover-fg: #fff;
+            --field-inset: rgba(238,51,51,0.14);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html, body {
+            min-height: 100%;
+            background:
+                radial-gradient(circle at 20% 20%, rgba(var(--ink-rgb),0.05), transparent 40%),
+                radial-gradient(circle at 80% 80%, rgba(var(--ink-rgb),0.04), transparent 40%),
+                var(--bg-deep);
+            color: var(--ink);
+            font-family: 'Courier New', monospace;
+            user-select: none;
+            -webkit-touch-callout: none;   /* на iPhone долгое касание не вызывает «Копировать» */
+            -webkit-tap-highlight-color: transparent;
+            overscroll-behavior: none;     /* на телефоне ни подтягивания страницы, ни резиновой прокрутки */
+            /* «manipulation» убирает задержку и зум двойным касанием; прокрутка длинных меню остаётся */
+            touch-action: manipulation;
+        }
+
+        body {
+            min-height: 100vh;
+            min-height: 100dvh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            /* отступы не залезают на вырез и домашнюю полоску iPhone (safe area) */
+            padding:
+                calc(clamp(8px, 2vw, 24px) + env(safe-area-inset-top))
+                calc(clamp(8px, 2vw, 24px) + env(safe-area-inset-right))
+                calc(clamp(8px, 2vw, 24px) + env(safe-area-inset-bottom))
+                calc(clamp(8px, 2vw, 24px) + env(safe-area-inset-left));
+            overflow-x: hidden;
+        }
+
+        /* Сцена: панель счёта, поле и подсказка. Ширину задаёт CSS, а размер поля подбирает fitCanvas():
+           поле вписывается в ширину сцены и в высоту окна за вычетом подсказки и панели счёта */
+        #game-container {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            flex: none;
+            min-width: 0;
+            width: min(100%, var(--max-w, 60rem));
+        }
+
+        canvas {
+            display: block;
+            flex: none;
+            background: rgba(var(--paper-rgb),0.35);
+            box-shadow: 0 0 60px rgba(var(--ink-rgb),0.08), inset 0 0 40px var(--field-inset);
+            border: 1px solid rgba(var(--ink-rgb),0.25);
+            border-radius: 8px;
+            touch-action: none;
+        }
+
+        /* Главное меню: рамка поля спрятана — плитки проступают прямо из темноты */
+        canvas.plain {
+            background: transparent;
+            box-shadow: none;
+            border-color: transparent;
+        }
+
+        /* Панель счёта для режима «Арканоид»: всегда в одну строку, не уже самого поля.
+           Шрифт ограничен шириной поля (--stat-cap из fitCanvas): на узком поле альбомного
+           телефона «СЧЁТ · УРОВЕНЬ · ЖИЗНИ» не вылезает за его края */
+        #statbar {
+            display: none;
+            flex: none;
+            justify-content: space-between;
+            width: max-content;
+            max-width: 100%;
+            padding: 0 4px 8px;
+            font-size: min(clamp(12px, 2.2vw, 16px), var(--stat-cap, 16px));
+            letter-spacing: 2px;
+        }
+
+        #statbar.visible {
+            display: flex;
+        }
+
+        .stat {
+            white-space: nowrap;
+            text-shadow: 0 0 8px currentColor;
+        }
+
+        .stat.score { color: var(--neon-cyan); }
+        .stat.level { color: var(--neon-green); }
+        .stat.lives { color: var(--neon-pink); }
+
+        /* Строка под полем: подсказка по центру; на сенсорном устройстве справа — кнопка паузы
+           (нет клавиатуры — некому нажать Space). Кнопка всегда занимает своё место, чтобы
+           поле не меняло размер при паузе и гейм-овере */
+        #hud {
+            position: relative;
+            flex: none;
+            width: 100%;
+            margin-top: 10px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            --pb-w: 68px;
+        }
+
+        #hint {
+            flex: 1 1 auto;
+            min-width: 0;
+            color: rgba(var(--ink-rgb),0.55);
+            font-size: clamp(11px, 2vw, 13px);
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            text-align: center;
+            line-height: 1.7;
+            text-wrap: balance; /* при переносе строки получаются ровными, без хвоста из одного слова */
+        }
+
+        .pause-btn {
+            display: none;
+            flex: none;
+            width: var(--pb-w);
+            height: 44px; /* зона касания не меньше 44×44 */
+        }
+
+        /* Элементы только для сенсорного или только для клавиатурного управления */
+        .touch-only { display: none !important; }
+        body.touch-ui .touch-only { display: block !important; }
+        body.touch-ui .key-only { display: none !important; }
+
+        body.touch-ui #hud {
+            min-height: 44px; /* строка не ниже кнопки паузы */
+        }
+
+        /* Симметричный отступ слева — подсказка остаётся точно по центру. Если тексту тесно
+           («Два игрока» на узком телефоне), отступ первым уступает место: подсказка не сжимается
+           (пока не упрётся в ширину до кнопки паузы) и её строки не рвутся. Запас в 4 px —
+           чтобы строка не переносилась из-за долей пикселя */
+        body.touch-ui #hud::before {
+            content: '';
+            flex: 0 1 var(--pb-w);
+            min-width: 0;
+        }
+
+        body.touch-ui #hint {
+            flex: 0 0 auto;
+            max-width: calc(100% - var(--pb-w));
+            padding: 0 4px;
+        }
+
+        body.touch-ui .pause-btn {
+            display: block;
+            border: 1px solid rgba(var(--ink-rgb),0.4);
+            border-radius: 4px;
+            background: rgba(var(--ink-rgb),0.06);
+            color: rgba(var(--ink-rgb),0.8);
+            font-family: inherit;
+            font-size: 11px;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            cursor: pointer;
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.2s ease, visibility 0s linear 0.2s;
+        }
+
+        body.touch-ui .pause-btn.shown {
+            opacity: 1;
+            visibility: visible;
+            transition: opacity 0.2s ease;
+        }
+
+        /* ===== Сенсорные кнопки управления ===== */
+        /* Крестовина PackMan: fixed у нижнего края экрана — в портрете она попадает
+           в свободную зону под полем; в альбомной ориентации её скрывает медиазапрос,
+           там рулят свайпы. Полупрозрачная: даже при наложении поле читается */
+        #dpad {
+            display: none;
+            position: fixed;
+            left: 50%;
+            transform: translateX(-50%);
+            bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+            z-index: 15;
+            grid-template-columns: repeat(3, 56px);
+            grid-template-rows: 56px 56px;
+            gap: 8px;
+        }
+        #dpad.shown { display: grid; }
+        @media (orientation: landscape) {
+            #dpad.shown { display: none; }
+        }
+        @media (orientation: portrait) and (max-height: 700px) {
+            /* низкие телефоны: крестовина меньше, чтобы накрывать поле как можно меньше */
+            #dpad { grid-template-columns: repeat(3, 46px); grid-template-rows: 46px 46px; gap: 6px; }
+        }
+        .pad-btn {
+            border: 1px solid rgba(var(--ink-rgb), 0.4);
+            border-radius: 50%;
+            background: rgba(var(--paper-rgb), 0.45);
+            color: rgba(var(--ink-rgb), 0.9);
+            font-family: inherit;
+            font-size: 19px;
+            line-height: 1;
+            padding: 0;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            cursor: pointer;
+        }
+        .pad-btn:active { background: rgba(var(--ink-rgb), 0.15); }
+        .pad-btn.pu { grid-area: 1 / 2; }
+        .pad-btn.pl { grid-area: 2 / 1; }
+        .pad-btn.pd { grid-area: 2 / 2; }
+        .pad-btn.pr { grid-area: 2 / 3; }
+
+        /* Кнопка выстрела («Дуэль» и лазер «Арканоида»): подсвечивается, когда выстрел
+           готов — в «Дуэли» виден заряд, в «Арканоиде» активен лазер или ждёт пуск мяча */
+        #fireBtn {
+            display: none;
+            position: fixed;
+            right: calc(12px + env(safe-area-inset-right, 0px));
+            bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+            z-index: 15;
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            border: 2px solid rgba(var(--ink-rgb), 0.5);
+            background: rgba(var(--paper-rgb), 0.45);
+            color: rgba(var(--ink-rgb), 0.9);
+            font-family: inherit;
+            font-size: 12px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            cursor: pointer;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #fireBtn.shown { display: block; }
+        #fireBtn.charged { box-shadow: 0 0 18px rgba(var(--ink-rgb), 0.45); }
+        #fireBtn:active { background: rgba(var(--ink-rgb), 0.15); }
+
+        /* подсказка скрывается, пока её место у нижнего края занято крестовиной */
+        #hint.hidden { visibility: hidden; }
+
+        /* Альбомный телефон (сенсорное управление, низкое окно): подсказка и кнопка паузы
+           становятся колонкой справа от поля — в высоту поля идёт всё окно, а не окно
+           минус строка подсказки. Класс "side" ставит fitCanvas(), и только если поле
+           в такой раскладке стало крупнее */
+        #game-container.side {
+            display: grid;
+            grid-template-columns: auto auto;
+            grid-template-rows: auto 1fr;
+            grid-template-areas: "stat hud" "field hud";
+            justify-content: center;
+            align-items: center;
+            column-gap: clamp(10px, 2vw, 20px);
+        }
+
+        #game-container.side #statbar { grid-area: stat; }
+        #game-container.side canvas { grid-area: field; }
+
+        #game-container.side #hud {
+            grid-area: hud;
+            flex-direction: column;
+            justify-content: center;
+            gap: 12px;
+            width: clamp(140px, 20vw, 220px); /* фиксированная колонка: текст подсказки переносится в ней */
+            min-height: 0;
+            margin-top: 0;
+        }
+
+        #game-container.side #hud::before { content: none; }
+        /* в колонке подсказке не нужно оставлять место кнопке */
+        #game-container.side #hint { max-width: none; }
+
+        #hint b {
+            color: var(--neon-yellow);
+            text-shadow: 0 0 8px var(--neon-yellow);
+            font-weight: bold;
+        }
+
+        /* Элемент подсказки переносится на следующую строку целиком: «— огонь» не отрывается от «Space / клик» */
+        #hint .line {
+            display: inline-block;
+            max-width: 100%;
+        }
+
+        /* «Игрок 2» переносится только целиком: на очень узком экране цифра не остаётся одна */
+        #hint .nw {
+            white-space: nowrap;
+        }
+
+        /* Под меню, паузой и итоговым экраном панель счёта и подсказка скрыты: за затемнением
+           этот текст всё равно не читается. Место сохраняется — поле не меняет размер */
+        body.dimmed #statbar, body.dimmed #hint {
+            visibility: hidden;
+        }
+
+        /* Оверлеи поверх всего окна: на узком экране меню не должно упираться в поле */
+        #overlay, #pause-indicator {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: clamp(14px, 3vh, 24px);
+            padding: clamp(12px, 3vw, 24px);
+            overflow-y: auto;
+            color: var(--ink);
+            text-transform: uppercase;
+            letter-spacing: 4px;
+            font-size: 14px;
+        }
+
+        /* Центрирование через auto-поля: если контент выше окна, он прокручивается */
+        #overlay > :first-child, #pause-indicator > :first-child { margin-top: auto; }
+        #overlay > :last-child, #pause-indicator > :last-child { margin-bottom: auto; }
+
+        /* На сенсорном управлении подсказка «Space — продолжить» скрыта (display: none), и её
+           auto-поле не работает — экран паузы выравнивался бы по нижнему краю окна. Нижнее
+           auto-поле получает кнопка «В меню» — предпоследний элемент */
+        body.touch-ui #pause-indicator > :nth-last-child(2) { margin-bottom: auto; }
+
+        #overlay {
+            z-index: 10;
+            /* плотность затемнения — как в оригинальном NEPONG: замершее поле лишь угадывается */
+            background: rgba(var(--paper-rgb), 0.94);
+            transition: opacity 0.25s ease;
+        }
+
+        /* Главное меню — фон почти прозрачный, чтобы был виден канвас
+           с мигающими плитками Арканоида; кнопки и заголовок светятся сами */
+        #overlay.clear {
+            background: rgba(var(--paper-rgb), 0.35);
+        }
+
+        #overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+            visibility: hidden;
+            transition: opacity 0.25s ease, visibility 0s linear 0.25s;
+        }
+
+        #overlay .title {
+            font-size: clamp(2rem, 9vw, 3rem);
+            letter-spacing: 0.25em;
+            padding-left: 0.25em;
+            font-weight: bold;
+            text-align: center;
+            text-shadow:
+                0 0 8px var(--neon-cyan),
+                0 0 18px var(--neon-cyan),
+                0 0 40px var(--neon-purple);
+            animation: fadeInDown 0.4s ease both, flick 3.5s infinite;
+        }
+
+        #overlay .sub {
+            color: rgba(var(--ink-rgb),0.45);
+            text-shadow: none;
+            font-size: clamp(11px, 2.4vw, 13px);
+            letter-spacing: 3px;
+            text-align: center;
+            animation: fadeInUp 0.5s ease 0.1s both;
+        }
+
+        #overlay .menu {
+            display: flex;
+            flex-direction: column;
+            gap: clamp(8px, 1.5vh, 10px);
+            margin-top: 12px;
+            width: min(100%, 18rem);
+            animation: fadeInUp 0.5s ease 0.15s both;
+        }
+
+        /* второстепенные кнопки («Во весь экран», тема) — в один ряд под основными,
+           чтобы меню из восьми кнопок помещалось и в низком окне */
+        .menu-sub {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            width: 100%;
+        }
+
+        .menu-sub .btn.btn-sub {
+            flex: 1 1 0;
+            margin-top: 0;
+            min-width: 0;
+            padding: 8px 4px;      /* три кнопки в ряду: минимум горизонтали, метка не переносится */
+            letter-spacing: 0;
+            font-size: 10px;
+            white-space: nowrap;
+        }
+
+        .btn {
+            width: 100%;
+            min-height: 44px; /* пальцу нужна зона касания не меньше 44×44 */
+            padding: clamp(10px, 2vh, 14px) clamp(20px, 5vw, 40px);
+            border: 2px solid var(--neon-cyan);
+            border-radius: 4px;
+            background: transparent;
+            color: var(--ink);
+            font-family: inherit;
+            font-size: clamp(12px, 2.6vw, 15px);
+            letter-spacing: 3px;
+            text-transform: uppercase;
+            text-align: center;
+            cursor: pointer;
+            transition: background 0.15s, box-shadow 0.15s, transform 0.1s;
+            box-shadow: 0 0 14px rgba(var(--ink-rgb),0.25), inset 0 0 14px rgba(var(--ink-rgb),0.06);
+        }
+
+        /* Наведение — только там, где есть указатель с наведением: на сенсорном экране
+           «hover» залипал бы на кнопке до следующего касания. Фокус с клавиатуры виден всегда */
+        @media (hover: hover) {
+            .btn:hover {
+                background: var(--btn-hover-bg);
+                color: var(--btn-hover-fg);
+                box-shadow: 0 0 24px rgba(var(--ink-rgb),0.5);
+            }
+        }
+
+        .btn:focus-visible {
+            background: var(--btn-hover-bg);
+            color: var(--btn-hover-fg);
+            box-shadow: 0 0 24px rgba(var(--ink-rgb),0.5);
+            outline: none;
+        }
+
+        .btn:active {
+            transform: scale(0.97);
+        }
+
+        /* Второстепенная кнопка («Во весь экран»): тише и компактнее основных */
+        .btn.btn-sub {
+            position: relative; /* опора невидимой зоны касания */
+            min-height: 40px;
+            margin-top: 6px;
+            padding: 8px 12px;
+            border-width: 1px;
+            border-color: rgba(var(--ink-rgb),0.45);
+            box-shadow: none;
+            color: rgba(var(--ink-rgb),0.75);
+            font-size: 11px;
+        }
+
+        /* невидимая зона касания выше и ниже кнопки: у второстепенных кнопок 40 px высоты
+           (в низком окне 32 px), отсчёт идёт от внутренней рамки, поэтому запас 7 px:
+           зона касания получается не меньше 44×44 даже у самой маленькой кнопки */
+        .btn.btn-sub::after {
+            content: '';
+            position: absolute;
+            inset: -7px 0;
+        }
+
+        /* Низкое окно (телефон в альбомной ориентации): меню и итоговые экраны уплотняются,
+           чтобы все кнопки — включая «Во весь экран» и «Светлая тема» — помещались без прокрутки */
+        @media (max-height: 480px) {
+            #overlay, #pause-indicator {
+                /* 8 px: у последней кнопки ещё и невидимая зона касания ±6 px —
+                   при больших отступах она раздувает прокрутку оверлея */
+                padding: 8px clamp(12px, 3vw, 24px);
+                gap: 8px;
+            }
+
+            #overlay .title { font-size: clamp(1.75rem, 6vw, 2.5rem); }
+
+            #overlay .menu { margin-top: 4px; gap: 4px; }
+
+            .menu-sub { gap: 8px; }
+
+            /* кнопки ужимаются до 36 px — иначе восемь кнопок не влезают в окно;
+               у второстепенных зона касания всё равно не меньше 44 px (псевдоэлемент выше) */
+            .btn { min-height: 36px; padding: 4px clamp(16px, 4vw, 32px); }
+
+            .btn.btn-sub { min-height: 32px; margin-top: 4px; }
+        }
+
+        /* и в совсем низком окне подпись главного меню уступает место кнопкам */
+        @media (max-height: 420px) {
+            #overlay.clear .sub { display: none; }
+        }
+
+        @keyframes fadeInDown {
+            from { opacity: 0; transform: translateY(-20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes flick {
+            0%, 96%, 100% { opacity: 1; }
+            97% { opacity: 0.6; }
+            98% { opacity: 1; }
+            99% { opacity: 0.75; }
+        }
+
+        #pause-indicator {
+            z-index: 9;
+            background: rgba(var(--paper-rgb), 0.8);
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+            transition: opacity 0.2s ease, visibility 0s linear 0.2s;
+        }
+
+        #pause-indicator.visible {
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+            transition: opacity 0.2s ease;
+        }
+
+        #pause-indicator .pause-label {
+            font-size: clamp(1.5rem, 7vw, 1.75rem);
+            letter-spacing: 0.4em;
+            padding-left: 0.4em;
+            text-shadow: 0 0 8px var(--neon-cyan), 0 0 22px var(--neon-cyan);
+        }
+
+        #pause-indicator .btn {
+            width: min(100%, 16rem);
+        }
+
+        #pause-indicator .pause-hint {
+            font-size: 11px;
+            color: rgba(var(--ink-rgb),0.55);
+            letter-spacing: 3px;
+        }
+
+        /* надпись «Пауза» и подсказка пропускают касание к фону —
+           касание свободного места на экране паузы продолжает игру */
+        #pause-indicator .pause-label,
+        #pause-indicator .pause-hint {
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="statbar">
+            <span class="stat score">СЧЁТ <span id="score">0</span></span>
+            <span class="stat level">УРОВЕНЬ <span id="level">1</span></span>
+            <span class="stat lives">ЖИЗНИ <span id="lives">3</span></span>
+        </div>
+        <canvas id="game"></canvas>
+        <div id="hud">
+            <div id="hint"></div>
+            <button id="pauseBtn" class="pause-btn" type="button">Пауза</button>
+        </div>
+    </div>
+
+    <div id="dpad" aria-hidden="true">
+        <button class="pad-btn pu" data-dir="u" type="button" aria-label="Вверх">▲</button>
+        <button class="pad-btn pl" data-dir="l" type="button" aria-label="Влево">◀</button>
+        <button class="pad-btn pd" data-dir="d" type="button" aria-label="Вниз">▼</button>
+        <button class="pad-btn pr" data-dir="r" type="button" aria-label="Вправо">▶</button>
+    </div>
+    <button id="fireBtn" type="button">ОГОНЬ</button>
+    <div id="pause-indicator">
+        <div class="pause-label">Пауза</div>
+        <button class="btn touch-only" id="pauseResumeBtn" type="button">Продолжить</button>
+        <button class="btn" id="pauseRestartBtn" type="button">Заново</button>
+        <button class="btn" id="pauseMenuBtn" type="button">В меню</button>
+        <div class="pause-hint key-only" id="pauseHint">Space — продолжить</div>
+    </div>
+
+    <div id="overlay">
+        <div class="title">NEPONG</div>
+        <div class="sub">Выберите режим</div>
+        <div class="menu"></div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+        const container = document.getElementById('game-container');
+        const overlay = document.getElementById('overlay');
+        const hint = document.getElementById('hint');
+        const hud = document.getElementById('hud');
+        const pauseBtn = document.getElementById('pauseBtn');
+        const pauseResumeBtn = document.getElementById('pauseResumeBtn');
+        const pauseIndicator = document.getElementById('pause-indicator');
+        const pauseHint = document.getElementById('pauseHint');
+        const pauseMenuBtn = document.getElementById('pauseMenuBtn');
+        const statbar = document.getElementById('statbar');
+        const overlayTitle = overlay.querySelector('.title');
+        const overlaySub = overlay.querySelector('.sub');
+        const overlayMenu = overlay.querySelector('.menu');
+
+        // ===== СПОСОБ ВВОДА =====
+        // Сенсорный интерфейс (подсказки про свайпы, кнопка паузы) включается по типу
+        // основного ввода устройства. На гибридных (ноутбук с сенсором) переключается на лету:
+        // касание поля — setTouchUI(true), мышь — setTouchUI(false).
+        let touchUI = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+        document.body.classList.toggle('touch-ui', touchUI);
+
+        function setTouchUI(on) {
+            if (touchUI === on) return;
+            touchUI = on;
+            document.body.classList.toggle('touch-ui', on);
+            if (mode) setHint(); // подсказки следуют за способом ввода
+            fitCanvas();        // строка подсказки стала выше
+        }
+
+        // ===== ТЕМЫ =====
+        // Тёмная (обычная): чёрный фон, белый передний план, красный акцент.
+        // Светлая: чёрный → белый, белый → красный. Красный акцент при этом уходит в чёрный,
+        // иначе в «Двух игроках» и «Дуэли» ракетки и очки перестают различаться.
+        // Яркая палитра плиток Арканоида (COLORS в part5) темой не меняется — это игровые объекты.
+        const PALETTES = {
+            dark: {
+                ink: '#fff',      // основной белый: ракетки, мячи, следы
+                accent: '#e33',   // красный акцент: мяч игрока в дуэли, Игрок 2, лазер
+                paper: '#0a0a0a', // фон поля и подписи на цветных плитках
+                grey: '#888',     // серый: нейтральное свечение, «медленный мяч»
+                pale: '#bbb',     // светло-серый: «широкая ракетка», уровень
+                inkRgb: '255,255,255',
+                gridRgb: '255,255,255', // сетка на фоне: в тёмной теме белая, как раньше
+                gridA: 0.04
+            },
+            light: {
+                ink: '#e33',
+                accent: '#111',
+                paper: '#fff',
+                grey: '#777',
+                pale: '#555',
+                inkRgb: '238,51,51',
+                gridRgb: '10,10,10',   // сетка на фоне: в светлой теме тёмная (9 % — иначе
+                gridA: 0.09            // на белом неразличима), в тёмной белая 4 %
+            }
+        };
+        let themeName = 'dark';
+        try {
+            if (localStorage.getItem('nepong-theme') === 'light') themeName = 'light'; // сохранённый выбор
+        } catch (e) { /* localStorage недоступен — играем в тёмной */ }
+
+        // Геттеры: цвет читается в момент рисования, поэтому переключение темы действует
+        // и посреди игры — ни один объект не хранит цвет «навсегда»
+        const NEON = {
+            get cyan() { return PALETTES[themeName].ink; },    // основной белый: ракетки, мячи, следы
+            get pink() { return PALETTES[themeName].accent; }, // красный акцент: мяч игрока в дуэли, Игрок 2, лазер
+            get purple() { return PALETTES[themeName].grey; }, // серый: нейтральное свечение, «медленный мяч»
+            get yellow() { return PALETTES[themeName].accent; }, // красный: жизнь, частицы бонусов
+            get green() { return PALETTES[themeName].pale; },  // светло-серый: «широкая ракетка», уровень
+            get paper() { return PALETTES[themeName].paper; }  // фон: подписи на цветных плитках
+        };
+
+        // полупрозрачный передний план: сетка поля, пунктирная линия, подсказка запуска
+        const inkA = (a) => `rgba(${PALETTES[themeName].inkRgb},${a})`;
+
+        function themeLabel() {
+            return themeName === 'light' ? 'Тёмная тема' : 'Светлая тема'; // что включит кнопка
+        }
+
+        function setTheme(name) {
+            themeName = name;
+            document.body.classList.toggle('light', name === 'light');
+            try { localStorage.setItem('nepong-theme', name); } catch (e) { /* не сохранится — не беда */ }
+            if (typeof themeBtn !== 'undefined' && themeBtn) themeBtn.textContent = themeLabel();
+        }
+
+        // применяем сохранённую тему сразу, до первой отрисовки
+        if (themeName === 'light') document.body.classList.add('light');
+
+        // ===== ЛОГИЧЕСКИЕ РАЗРЕШЕНИЯ =====
+        // Понговые режимы рисуются в альбомном поле 800×500, «Арканоид» — в портретном 480×720.
+        // Ширину сцены задаёт CSS, а fitCanvas() подбирает размер поля по высоте окна; рисуем в логических координатах.
+        const VIEW = {
+            pong: { w: 800, h: 500 },
+            breakout: { w: 480, h: 720 }
+        };
+        let W = VIEW.pong.w;
+        let H = VIEW.pong.h;
+        let K = 1; // физических пикселей на логический: свечение (shadowBlur) не масштабируется трансформом, поэтому умножаем на K
+
+        function setView(name) {
+            W = VIEW[name].w;
+            H = VIEW[name].h;
+            container.style.setProperty('--max-w', name === 'breakout' ? '36rem' : '60rem');
+        }
+
+        // Поле вписывается в ширину сцены и в высоту окна за вычетом панели счёта и строки подсказки.
+        // На сенсорном устройстве при низком широком окне (альбомный телефон) подсказка с кнопкой
+        // паузы ставится колонкой справа от поля: тогда поле получает всю высоту окна.
+        // Колонка включается, только если поле в ней действительно становится крупнее.
+        function fitCanvas() {
+            const bodyStyle = getComputedStyle(document.body);
+            const availH = window.innerHeight - parseFloat(bodyStyle.paddingTop) - parseFloat(bodyStyle.paddingBottom);
+            const containerW = container.clientWidth;
+            const ratio = W / H; // во сколько раз поле шире своей высоты
+
+            // ширина поля при текущей высоте панели счёта и строки подсказки
+            const sizeUp = () => {
+                container.classList.remove('side');
+                const hudH = hud.offsetHeight + parseFloat(getComputedStyle(hud).marginTop);
+                let w = Math.min(containerW, Math.max(availH - statbar.offsetHeight - hudH, 80) * ratio);
+                let side = false;
+                if (touchUI) {
+                    container.classList.add('side');
+                    const gap = parseFloat(getComputedStyle(container).columnGap) || 0;
+                    const sideW = Math.min(containerW - hud.offsetWidth - gap, Math.max(availH - statbar.offsetHeight, 80) * ratio);
+                    if (sideW > w * 1.04) { w = sideW; side = true; }
+                }
+                if (!side) container.classList.remove('side');
+                return w;
+            };
+
+            let w = sizeUp();
+            // строка подсказки не шире поля: когда поле уже контейнера (низкое окно),
+            // кнопка паузы стоит у края поля, а не у края экрана
+            const fitHud = () => {
+                hud.style.width = touchUI && !container.classList.contains('side') ? Math.floor(w) + 'px' : '';
+            };
+            // шрифт панели счёта ограничен шириной поля: на узком поле «СЧЁТ · УРОВЕНЬ · ЖИЗНИ»
+            // не выходит за его края. Панель могла стать ниже — размер поля пересчитывается
+            container.style.setProperty('--stat-cap', (w / 20).toFixed(1) + 'px');
+            fitHud();
+            w = sizeUp();
+            fitHud();
+
+            canvas.style.width = Math.floor(w) + 'px';
+            canvas.style.height = Math.floor(w / ratio) + 'px';
+            statbar.style.minWidth = Math.floor(w) + 'px';
+            syncCanvasSize();
+            if (state === 'menu') overlaySub.textContent = menuSubText(); // совет про ориентацию
+        }
+
+        function syncCanvasSize() {
+            // До 3 физических пикселей на CSS-пиксель: на телефоне поле небольшое, и плотность
+            // экрана нужно использовать целиком, иначе картинка мыльная. Потолок K бережёт
+            // производительность свечения на больших экранах.
+            const dpr = Math.min(window.devicePixelRatio || 1, 3);
+            K = Math.min(Math.max((canvas.clientWidth * dpr) / W, 0.1), 2.5);
+            canvas.width = Math.round(W * K);
+            canvas.height = Math.round(H * K);
+        }
+
+        window.addEventListener('resize', fitCanvas);
+        // на телефоне высота окна меняется при показе/скрытии адресной строки и повороте
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', fitCanvas);
+        window.addEventListener('orientationchange', fitCanvas);
+
+        // ===== ПАРАМЕТРЫ =====
+        const PADDLE_W = 10;
+        const PADDLE_H = 80;
+        const PADDLE_H_SOLO = 100;
+        const BALL_SIZE = 10;
+        const BALL_SIZE_BIG = 20;
+        const WIN_SCORE = 7;
+        const DUEL_WIN_SCORE = 5;
+        const TOTAL_LEVELS = 6;
+
+        let mode = null; // 'solo' | 'duo' | 'duel' | 'upside' | 'breakout'
+        let state = 'menu'; // 'menu' | 'playing' | 'paused' | 'gameover' | 'levelclear'
+        let keys = {};
+        let lastTime = 0;
+        let accumulator = 0;
+        const STEP = 1000 / 60; // фиксированный шаг: на 120/144 Гц игра не ускоряется
+        let ballTrail = [];
+
+        // ===== РЕЖИМ "ДВА ИГРОКА" =====
+        const player1 = {
+            x: 30, y: H / 2 - PADDLE_H / 2,
+            w: PADDLE_W, h: PADDLE_H,
+            score: 0, speed: 6,
+            scoreScale: 1,
+            get color() { return NEON.cyan; } // цвет читается при рисовании — тема переключается на ходу
+        };
+        const player2 = {
+            x: W - 40, y: H / 2 - PADDLE_H / 2,
+            w: PADDLE_W, h: PADDLE_H,
+            score: 0, speed: 6,
+            scoreScale: 1,
+            get color() { return NEON.pink; }
+        };
+
+        // ===== РЕЖИМ "ОДИНОЧНЫЙ" и "ТРОЙНОЙ МЯЧ" =====
+        const soloPaddle = {
+            x: W / 2 - PADDLE_H_SOLO / 2,
+            y: H - 30,
+            w: PADDLE_H_SOLO,
+            h: PADDLE_W,
+            speed: 7,
+            score: 0,
+            scoreScale: 1,
+            get color() { return NEON.cyan; }
+        };
+
+        // ===== РЕЖИМ "ДУЭЛЬ МЯЧЕЙ" =====
+        const duelPaddle = {
+            x: 30,
+            y: H / 2 - PADDLE_H / 2,
+            w: PADDLE_W,
+            h: PADDLE_H,
+            speed: 7,
+            get color() { return NEON.cyan; }
+        };
+
+        // color — цвет мяча, glow — цвет его свечения
+        const playerBall = {
+            active: false,
+            x: 0, y: 0,
+            size: BALL_SIZE_BIG,
+            vx: 0, vy: 0,
+            speed: 5,
+            hitFlash: 0,
+            spawnScale: 1,
+            get color() { return NEON.pink; },
+            get glow() { return NEON.pink; }
+        };
+
+        const enemyBall = {
+            active: true,
+            x: W / 2,
+            y: H / 2,
+            size: BALL_SIZE_BIG,
+            vx: 0, vy: 0,
+            speed: 5,
+            hitFlash: 0,
+            spawnScale: 1,
+            get color() { return NEON.cyan; },
+            get glow() { return NEON.purple; }
+        };
+
+        const launcher = {
+            charged: true,
+            reloadFlash: 0
+        };
+
+        const duel = {
+            playerScore: 0,
+            enemyScore: 0,
+            playerScoreScale: 1,
+            enemyScoreScale: 1
+        };
+
+        // Общий мяч для соло/дуо/«вверх ногами»
+        const ball = {
+            x: W / 2,
+            y: H / 2,
+            size: BALL_SIZE,
+            vx: 0,
+            vy: 0,
+            speed: 5,
+            hitFlash: 0,
+            spawnScale: 1,
+            get color() { return NEON.cyan; },
+            // чьим цветом мяч «заряжен»: 'p1' | 'p2' | 'neutral' — при смене темы
+            // свечение читается заново, а не хранит устаревший цвет
+            glowKey: 'neutral',
+            get glow() {
+                if (this.glowKey === 'p1') return player1.color;
+                if (this.glowKey === 'p2') return player2.color;
+                return NEON.purple;
+            }
+        };
+
+        // ============ УТИЛИТЫ ============
+        // Свечение: blur в логических пикселях
+        function neon(color, blur) {
+            ctx.shadowColor = color;
+            ctx.shadowBlur = blur * K;
+        }
+
+        function hexToRgba(hex, a) {
+            let h = hex.slice(1);
+            // короткая форма #888 → #888888, иначе parseInt даст 0x0888 (тёмно-синий)
+            if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+            const n = parseInt(h, 16);
+            return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+        }
+
+        function drawRect(x, y, w, h, color = NEON.cyan, glow = 14) {
+            ctx.save();
+            neon(color, glow);
+            ctx.fillStyle = color;
+            ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+            if (glow) {
+                // блик, как у ракетки в NEON BREAKOUT
+                ctx.shadowBlur = 0;
+                ctx.globalAlpha = 0.5;
+                ctx.fillStyle = '#ffffff';
+                if (w >= h) {
+                    ctx.fillRect(Math.round(x) + 4, Math.round(y) + 2, Math.round(w) - 8, 2);
+                } else {
+                    ctx.fillRect(Math.round(x) + 3, Math.round(y) + 4, 2, Math.round(h) - 8);
+                }
+            }
+            ctx.restore();
+        }
+
+        // Едва заметная сетка на фоне — из NEON BREAKOUT. Цвет — из палитры темы:
+        // в тёмной теме белые линии на чёрном, в светлой тёмные на белом (красные
+        // линии 4 % на белом были неразличимы)
+        function drawGrid() {
+            const pal = PALETTES[themeName];
+            ctx.save();
+            ctx.strokeStyle = `rgba(${pal.gridRgb},${pal.gridA})`;
+            ctx.lineWidth = 1;
+            for (let x = 0; x <= W; x += 30) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+            }
+            for (let y = 0; y <= H; y += 30) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        function drawCenterLine() {
+            const dashH = 15;
+            const gap = 15;
+            ctx.save();
+            neon(NEON.purple, 6);
+            ctx.fillStyle = inkA(0.35);
+            for (let y = 0; y < H; y += dashH + gap) {
+                ctx.fillRect(W / 2 - 1, y, 2, dashH);
+            }
+            ctx.restore();
+        }
+
+        function drawScore(text, x, color, scale) {
+            ctx.save();
+            ctx.translate(x, 30);
+            ctx.scale(scale, scale);
+            neon(color, 18);
+            ctx.fillStyle = color;
+            ctx.font = 'bold 64px "Courier New", monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            ctx.fillText(text, 0, 0);
+            ctx.restore();
+        }
+
+        function drawScoreDuo() {
+            // в оригинальном NEPONG очки в «Двух игроках» серые (#444)
+            drawScore(player1.score, W / 2 - 80, '#444', player1.scoreScale);
+            drawScore(player2.score, W / 2 + 80, '#444', player2.scoreScale);
+        }
+
+        function drawScoreSolo() {
+            drawScore(`${soloPaddle.score} / ${WIN_SCORE}`, W / 2, '#444', soloPaddle.scoreScale);
+        }
+
+        function drawScoreUpside() {
+            drawScore(`${soloPaddle.score} / ${WIN_SCORE}`, W / 2, '#444', soloPaddle.scoreScale);
+        }
+
+        function drawScoreDuel() {
+            // в оригинале: очки игрока красные (#e33), соперника — серые
+            drawScore(duel.playerScore, W / 2 - 80, NEON.pink, duel.playerScoreScale);
+            drawScore(duel.enemyScore, W / 2 + 80, '#444', duel.enemyScoreScale);
+        }
+
+        // ===== ЧАСТИЦЫ (искры при ударах) — из NEON BREAKOUT =====
+        const particles = [];
+
+        function spawnParticles(x, y, color, n) {
+            n = n || 12;
+            for (let i = 0; i < n; i++) {
+                const a = Math.random() * Math.PI * 2;
+                const sp = 1 + Math.random() * 4;
+                particles.push({
+                    x, y,
+                    vx: Math.cos(a) * sp,
+                    vy: Math.sin(a) * sp,
+                    life: 30 + Math.random() * 20,
+                    max: 50,
+                    color: color,
+                    size: 1 + Math.random() * 2.5
+                });
+            }
+        }
+
+        function updateParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const pt = particles[i];
+                pt.x += pt.vx; pt.y += pt.vy;
+                pt.vy += 0.06;
+                pt.life--;
+                if (pt.life <= 0) particles.splice(i, 1);
+            }
+        }
+
+        function drawParticles() {
+            particles.forEach(pt => {
+                const a = pt.life / pt.max;
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, a);
+                neon(pt.color, 8);
+                ctx.fillStyle = pt.color;
+                ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+                ctx.restore();
+            });
+        }
+
+        // ===== СБРОСЫ =====
+        function resetBallDuo(direction = 1) {
+            ball.x = W / 2 - BALL_SIZE / 2;
+            ball.y = H / 2 - BALL_SIZE / 2;
+            ball.speed = 5;
+            const angle = (Math.random() - 0.5) * Math.PI / 3;
+            ball.vx = Math.cos(angle) * ball.speed * direction;
+            ball.vy = Math.sin(angle) * ball.speed;
+            ball.spawnScale = 0.2;
+            ball.glowKey = 'neutral'; // пока мяч никого не коснулся — нейтрально-серый
+            ballTrail = [];
+        }
+
+        function resetBallSolo() {
+            ball.x = W / 2 - BALL_SIZE / 2;
+            ball.y = H / 2 - BALL_SIZE / 2;
+            ball.speed = 5;
+            const angle = (Math.random() * 0.6 + 0.2) * Math.PI / 3;
+            const dirX = Math.random() > 0.5 ? 1 : -1;
+            ball.vx = Math.cos(angle) * ball.speed * dirX;
+            ball.vy = Math.abs(Math.sin(angle)) * ball.speed;
+            ball.spawnScale = 0.2;
+            ball.glowKey = 'neutral';
+            ballTrail = [];
+        }
+
+        // Мяч для «Вверх ногами»: летит вверх, к ракетке у верхнего края
+        function resetBallUpside() {
+            ball.x = W / 2 - BALL_SIZE / 2;
+            ball.y = H / 2 - BALL_SIZE / 2;
+            ball.speed = 5;
+            const angle = (Math.random() * 0.6 + 0.2) * Math.PI / 3;
+            const dirX = Math.random() > 0.5 ? 1 : -1;
+            ball.vx = Math.cos(angle) * ball.speed * dirX;
+            ball.vy = -Math.abs(Math.sin(angle)) * ball.speed;
+            ball.spawnScale = 0.2;
+            ball.glowKey = 'neutral';
+            ballTrail = [];
+        }
+
+        function spawnEnemyBall() {
+            enemyBall.active = true;
+            enemyBall.x = W * 0.75;
+            enemyBall.y = H / 2 - enemyBall.size / 2;
+            enemyBall.speed = 5;
+            const angle = (Math.random() - 0.5) * Math.PI / 2.5;
+            enemyBall.vx = -Math.cos(angle) * enemyBall.speed;
+            enemyBall.vy = Math.sin(angle) * enemyBall.speed;
+            enemyBall.spawnScale = 0.2;
+            enemyBall.hitFlash = 0;
+            launcher.charged = true;
+            launcher.reloadFlash = 1;
+        }
+
+        function spawnPlayerBall() {
+            playerBall.active = true;
+            playerBall.x = duelPaddle.x + duelPaddle.w + 2;
+            playerBall.y = duelPaddle.y + duelPaddle.h / 2 - playerBall.size / 2;
+            playerBall.speed = 5;
+            sfx('shoot'); // 8-битный выстрел запускателя
+            const angle = (Math.random() - 0.5) * Math.PI / 6;
+            playerBall.vx = Math.cos(angle) * playerBall.speed;
+            playerBall.vy = Math.sin(angle) * playerBall.speed;
+            playerBall.spawnScale = 0.2;
+            playerBall.hitFlash = 0;
+
+            launcher.charged = false;
+        }
+
+        function resetGame() {
+            player1.score = 0;
+            player2.score = 0;
+            player1.y = H / 2 - PADDLE_H / 2;
+            player2.y = H / 2 - PADDLE_H / 2;
+            player1.scoreScale = 1;
+            player2.scoreScale = 1;
+
+            soloPaddle.score = 0;
+            soloPaddle.x = W / 2 - PADDLE_H_SOLO / 2;
+            soloPaddle.scoreScale = 1;
+
+            // Дуэль
+            duelPaddle.y = H / 2 - PADDLE_H / 2;
+            duel.playerScore = 0;
+            duel.enemyScore = 0;
+            duel.playerScoreScale = 1;
+            duel.enemyScoreScale = 1;
+            launcher.charged = true;
+            launcher.reloadFlash = 0;
+            playerBall.active = false;
+            spawnEnemyBall();
+
+            particles.length = 0;
+
+            if (mode === 'solo') {
+                soloPaddle.y = H - 30;
+                resetBallSolo();
+            } else if (mode === 'duo') {
+                resetBallDuo(Math.random() > 0.5 ? 1 : -1);
+            } else if (mode === 'upside') {
+                soloPaddle.y = 10; // ракетка у верхнего края
+                resetBallUpside();
+            } else if (mode === 'breakout') {
+                bkReset();
+            } else if (mode === 'pack') {
+                pkReset();
+            }
+        }
+
+        // На сенсорном управлении каждая подсказка занимает свою строку: на узком экране текст
+        // в одну строку не помещается, а при переносе разделитель « · » повисал бы в конце строки.
+        // На клавиатуре подсказки короткие: строка идёт через « · », элементы переносятся целиком
+        function hintHtml(rows) {
+            if (touchUI) rows = rows.flatMap(items => items.map(it => [it]));
+            return rows.map(items => items
+                .map((it, i) => `<span class="line">${it}${i < items.length - 1 ? ' &nbsp;·' : ''}</span>`)
+                .join(' ')).join('<br>');
+        }
+
+        // Подсказка следует за способом ввода: на сенсорном управлении — про свайпы и касания,
+        // на клавиатуре — про клавиши
+        function setHint() {
+            if (mode === 'solo') {
+                hint.innerHTML = hintHtml([[
+                    touchUI ? `<b>Свайп</b> ← / → — движение`
+                            : `<b>A</b> / <b>D</b> или <b>←</b> / <b>→</b> — движение`,
+                    ...(touchUI ? [] : [`<b>Space</b> — пауза`])]]);
+            } else if (mode === 'duo') {
+                hint.innerHTML = hintHtml([ touchUI
+                    ? [`<b>Свайп</b> ↑ / ↓ слева — <span class="nw">Игрок 1</span>`, `<b>Свайп</b> ↑ / ↓ справа — <span class="nw">Игрок 2</span>`]
+                    : [`<b>W</b> / <b>S</b> — Игрок 1`, `<b>↑</b> / <b>↓</b> — Игрок 2`, `<b>Space</b> — пауза`] ]);
+            } else if (mode === 'duel') {
+                hint.innerHTML = hintHtml([ touchUI
+                    ? [`<b>Свайп</b> ↑ / ↓ — движение`, `<b>Касание</b> — выстрел`]
+                    : [`<b>W</b> / <b>S</b> или <b>↑</b> / <b>↓</b> — движение`, `<b>Space</b> — выстрел`, `<b>P</b> — пауза`] ]);
+            } else if (mode === 'upside') {
+                hint.innerHTML = hintHtml([[ touchUI
+                    ? `<b>Свайп</b> ← / → — движение`
+                    : `<b>A</b> / <b>D</b> или <b>←</b> / <b>→</b> — движение`,
+                    ...(touchUI ? [] : [`<b>Space</b> — пауза`]),
+                    `ракетка сверху, 7 промахов`]]);
+            } else if (mode === 'breakout') {
+                // инструкция управления в «Арканоиде» не показывается (убрана по просьбе);
+                // легенда бонусов по-прежнему рисуется на поле до первого запуска мяча (bkRender)
+                hint.textContent = '';
+            } else if (mode === 'pack') {
+                hint.innerHTML = hintHtml([[ touchUI
+                    ? `<b>Свайп</b> в любую сторону — направление`
+                    : `<b>Стрелки</b> или <b>WASD</b> — направление`,
+                    ...(touchUI ? [] : [`<b>Space</b> — пауза`]),
+                    `съешь все точки, не попадись призракам`]]);
+            }
+        }
+
+        function togglePause() {
+            if (state === 'playing') {
+                state = 'paused';
+                resetGlides(); // инерция свайпа не должна докатывать после паузы
+                sfx('ui');
+                // В «Дуэли» и «Арканоиде» Space занят выстрелом
+                pauseHint.textContent = (mode === 'duel' || mode === 'breakout') ? 'P — продолжить' : 'Space — продолжить';
+                pauseIndicator.classList.add('visible');
+                document.body.classList.add('dimmed');
+            } else if (state === 'paused') {
+                state = 'playing';
+                sfx('ui');
+                pauseIndicator.classList.remove('visible');
+                document.body.classList.remove('dimmed');
+            }
+        }
+
+        // ============ ВВОД ============
+        window.addEventListener('keydown', (e) => {
+            if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
+                e.preventDefault();
+            }
+            ensureAudio(); // нажатие клавиши — жест пользователя, звук можно включать
+
+            if (mode === 'duel') {
+                if (e.key === 'p' || e.key === 'P' || e.key === 'з' || e.key === 'З') {
+                    if (state === 'playing' || state === 'paused') togglePause();
+                    return;
+                }
+                if (e.key === ' ') {
+                    if (state === 'playing' && launcher.charged && !playerBall.active) {
+                        spawnPlayerBall();
+                    }
+                    return;
+                }
+            } else if (mode === 'breakout') {
+                if (e.key === 'p' || e.key === 'P' || e.key === 'з' || e.key === 'З') {
+                    if (state === 'playing' || state === 'paused') togglePause();
+                    return;
+                }
+                if (e.key === ' ') {
+                    ensureAudio();
+                    if (state === 'playing') bkFireLaser();
+                    else if (state === 'levelclear') bkNextLevel();
+                    else if (state === 'gameover') startMode('breakout');
+                    return;
+                }
+                // стрелки и A/D отключают управление мышью, как в оригинале
+                if (['ArrowLeft', 'ArrowRight', 'a', 'A', 'd', 'D', 'ф', 'Ф', 'в', 'В'].includes(e.key)) bk.useMouse = false;
+            } else {
+                if (mode === 'pack' && state === 'playing') {
+                    // быстрое одиночное нажатие не должно теряться между кадрами
+                    const d = pkKeyDir(e.key);
+                    if (d) pk.want = d;
+                }
+                if (e.key === ' ' && (state === 'playing' || state === 'paused')) {
+                    togglePause();
+                    return;
+                }
+            }
+
+            if (MOVE_KEYS.includes(e.key)) cancelGlideFor(e.key); // клавиатура перебивает инерцию свайпа
+
+            keys[e.key] = true;
+        });
+
+        window.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+        });
+
+        pauseMenuBtn.addEventListener('click', () => {
+            sfx('ui');
+            pauseIndicator.classList.remove('visible');
+            showMainMenu();
+        });
+
+        // Управление ракеткой в «Арканоиде» мышью: абсолютное следование (как в оригинале)
+        function bkPointer(clientX) {
+            const rect = canvas.getBoundingClientRect();
+            bk.mouseX = (clientX - rect.left) / rect.width * W_REF;
+            bk.useMouse = true;
+        }
+
+        // ============ СВАЙП-УПРАВЛЕНИЕ (сенсорный ввод) ============
+        // Один жест — одно касание (pointer events, у каждого пальца свой pointerId).
+        // Пока палец ведёт, ракетка следует за ним относительно: сдвиг пальца в любом месте
+        // поля сдвигает ракетку на столько же, поэтому палец её не закрывает. Быстрый свайп
+        // при отпускании придаёт инерцию. Короткое касание на месте — «тап» (выстрел в
+        // «Дуэли», запуск мяча или лазер в «Арканоиде»). В «Двух игроках» левая половина
+        // поля ведёт Игрока 1, правая — Игрока 2 (мультитач).
+        // Мышь остаётся прежней: в «Арканоиде» — абсолютное следование, в понге её нет.
+        const touches = new Map(); // pointerId → жест
+        const glide = { solo: 0, p1: 0, p2: 0, duel: 0, bk: 0 }; // инерция, логич. пикселей в мс
+        const SWIPE_GAIN = 1.5;     // палец проходит часть поля — ракетка уходит дальше
+        const GLIDE_FRICTION = 0.9; // доля скорости, остающаяся за кадр (60 кадров/с)
+        const GLIDE_MAX = 2.4;      // логич. пикселей в мс: сильный свайп проносит ~400
+        const GLIDE_MIN = 0.06;     // ниже — инерция считается погасшей
+        const MOVE_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+            'w', 'W', 's', 'S', 'a', 'A', 'd', 'D', 'ц', 'Ц', 'ы', 'Ы', 'ф', 'Ф', 'в', 'В'];
+
+        // клиентские координаты → логические координаты поля
+        function fieldPoint(e) {
+            const rect = canvas.getBoundingClientRect();
+            return {
+                x: (e.clientX - rect.left) / rect.width * W,
+                y: (e.clientY - rect.top) / rect.height * H
+            };
+        }
+
+        // чем управляет касание в текущем режиме; null — касание ничего не ведёт
+        function gestureTarget(x) {
+            if (mode === 'solo' || mode === 'upside') return 'solo';
+            if (mode === 'duel') return 'duel';
+            if (mode === 'breakout') return 'bk';
+            if (mode === 'pack') return 'pack';
+            if (mode === 'duo') return x < W / 2 ? 'p1' : 'p2';
+            return null;
+        }
+
+        function isHorizontal(target) { return target === 'solo' || target === 'bk'; }
+
+        function paddleOf(target) {
+            if (target === 'p1') return player1;
+            if (target === 'p2') return player2;
+            if (target === 'solo') return soloPaddle;
+            if (target === 'duel') return duelPaddle;
+            if (target === 'bk') return bk.paddle;
+            return null;
+        }
+
+        // границы координаты ракетки вдоль её движения: [мин, макс]
+        // (в «Арканоиде» x — центр ракетки, в понге — левый/верхний край)
+        function paddleRange(target) {
+            const p = paddleOf(target);
+            if (!p) return null;
+            if (target === 'bk') return [p.w / 2, W_REF - p.w / 2];
+            if (isHorizontal(target)) return [0, W - p.w];
+            return [0, H - p.h];
+        }
+
+        function clampPaddle(target) {
+            const p = paddleOf(target), range = paddleRange(target);
+            if (!p || !range) return;
+            if (isHorizontal(target)) p.x = Math.max(range[0], Math.min(range[1], p.x));
+            else p.y = Math.max(range[0], Math.min(range[1], p.y));
+        }
+
+        function glideTargets() {
+            if (mode === 'solo' || mode === 'upside') return ['solo'];
+            if (mode === 'duo') return ['p1', 'p2'];
+            if (mode === 'duel') return ['duel'];
+            if (mode === 'breakout') return ['bk'];
+            return [];
+        }
+
+        function resetGlides() { for (const k in glide) glide[k] = 0; }
+
+        // клавиша движения перебивает инерцию свайпа той же ракетки
+        function cancelGlideFor(key) {
+            let targets = glideTargets();
+            if (mode === 'duo') {
+                targets = ['w', 'W', 's', 'S', 'ц', 'Ц', 'ы', 'Ы'].includes(key) ? ['p1']
+                    : (key === 'ArrowUp' || key === 'ArrowDown') ? ['p2'] : [];
+            }
+            targets.forEach(t => { glide[t] = 0; });
+        }
+
+        // инерция после свайпа: шаг игры. Тормозится трением и гаснет у края поля.
+        function applyGlides(dt) {
+            if (state !== 'playing') return;
+            const step = Math.min(dt, 50) / (1000 / 60); // кадров при 60 кадрах/с
+            for (const target of glideTargets()) {
+                const v = glide[target];
+                if (!v) continue;
+                const p = paddleOf(target), range = paddleRange(target);
+                if (!p || !range) { glide[target] = 0; continue; }
+                if (isHorizontal(target)) p.x += v * dt; else p.y += v * dt;
+                clampPaddle(target);
+                const pos = isHorizontal(target) ? p.x : p.y;
+                if (pos === range[0] || pos === range[1]) glide[target] = 0; // упор в край
+                else glide[target] = Math.abs(v) < GLIDE_MIN ? 0 : v * Math.pow(GLIDE_FRICTION, step);
+            }
+        }
+
+        // тап по полю: в «Дуэли» — выстрел, в «Арканоиде» — запуск мяча или лазер
+        function onTap() {
+            if (mode === 'duel') {
+                if (launcher.charged && !playerBall.active) spawnPlayerBall();
+            } else if (mode === 'breakout') {
+                if (!bk.ballLaunched) bkLaunchBall(bk.balls[0]);
+                else bkFireLaser();
+            }
+        }
+
+        canvas.addEventListener('pointerdown', (e) => {
+            ensureAudio(); // касание или клик — жест пользователя, звук можно включать
+            if (e.pointerType === 'mouse') {
+                // мышь — как прежде: только в «Арканоиде» и только в игре
+                if (mode !== 'breakout' || state !== 'playing') return;
+                bkPointer(e.clientX);
+                if (e.button === 0) bkFireLaser();
+                return;
+            }
+            e.preventDefault(); // без совместимых mouse-событий, зума и прокрутки после касания
+            setTouchUI(true);
+            if (state !== 'playing' || !mode) return;
+            const p = fieldPoint(e);
+            const target = gestureTarget(p.x);
+            if (!target) return;
+            try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* захват недоступен — жест всё равно обработается */ }
+            if (mode === 'breakout') bk.useMouse = false; // палец ведёт ракетку относительно
+            glide[target] = 0; // новое касание перебивает инерцию
+            touches.set(e.pointerId, {
+                target, sx: p.x, sy: p.y, t0: performance.now(), dragging: false,
+                slop: 10 * W / canvas.getBoundingClientRect().width, // 10 CSS-пикселей
+                lx: p.x, ly: p.y, samples: []
+            });
+        });
+
+        canvas.addEventListener('pointermove', (e) => {
+            if (e.pointerType === 'mouse') {
+                // мышь в «Арканоиде» — абсолютное следование, как в оригинале
+                if (mode === 'breakout') bkPointer(e.clientX);
+                return;
+            }
+            const g = touches.get(e.pointerId);
+            if (!g) return;
+            if (state !== 'playing' || !mode) { touches.delete(e.pointerId); return; }
+            const p = fieldPoint(e);
+            const now = performance.now();
+            if (!g.dragging) {
+                // пока палец почти на месте — это может быть тап; ракетку не трогаем
+                if (Math.hypot(p.x - g.sx, p.y - g.sy) < g.slop) return;
+                // порог пройден — ракетка догоняет палец от самой точки касания:
+                // при быстром движении первый шаг самый большой и не должен теряться
+                g.dragging = true;
+            }
+            if (g.target === 'pack') {
+                // руление: заметный сдвиг пальца по одной из осей задаёт направление,
+                // якорь переносится — ведение пальца рулит дальше (как в Google Pac-Man)
+                const dx = p.x - g.lx, dy = p.y - g.ly;
+                if (Math.abs(dx) > Math.abs(dy)) {
+                    if (Math.abs(dx) > 6) { pk.want = dx > 0 ? 'r' : 'l'; g.lx = p.x; g.ly = p.y; }
+                } else if (Math.abs(dy) > 6) {
+                    pk.want = dy > 0 ? 'd' : 'u'; g.lx = p.x; g.ly = p.y;
+                }
+                return;
+            }
+            const pad = paddleOf(g.target);
+            if (pad) {
+                if (isHorizontal(g.target)) pad.x += (p.x - g.lx) * SWIPE_GAIN;
+                else pad.y += (p.y - g.ly) * SWIPE_GAIN;
+                clampPaddle(g.target);
+                // в «Арканоиде» мяч запускается движением ракетки — как мышью и стрелками
+                if (g.target === 'bk' && !bk.ballLaunched) bkLaunchBall(bk.balls[0]);
+            }
+            g.lx = p.x; g.ly = p.y;
+            g.samples.push({ t: now, x: p.x, y: p.y });
+            while (g.samples.length > 2 && now - g.samples[0].t > 120) g.samples.shift();
+        });
+
+        function endGesture(e) {
+            if (e.pointerType === 'mouse') return;
+            const g = touches.get(e.pointerId);
+            touches.delete(e.pointerId);
+            if (!g || e.type === 'pointercancel' || state !== 'playing' || !mode) return;
+            if (g.target === 'pack') return; // руление без инерции и без «тапа»
+            const now = performance.now();
+
+            // тап — короткое касание почти без движения
+            if (!g.dragging) {
+                if (now - g.t0 < 350 && gestureTarget(g.sx) === g.target) onTap();
+                return;
+            }
+
+            // свайп: скорость по последним ~120 мс перед отпусканием
+            const s = g.samples;
+            if (s.length < 2) return;
+            const dt = s[s.length - 1].t - s[0].t;
+            if (dt < 8 || now - s[s.length - 1].t > 80) return; // палец уже остановился
+            const first = s[0], last = s[s.length - 1];
+            const v = (isHorizontal(g.target) ? last.x - first.x : last.y - first.y) / dt * SWIPE_GAIN;
+            if (Math.abs(v) < 0.25) return; // медленно отпустили — просто перетащили
+            glide[g.target] = Math.max(-GLIDE_MAX, Math.min(GLIDE_MAX, v));
+        }
+        canvas.addEventListener('pointerup', endGesture);
+        canvas.addEventListener('pointercancel', endGesture);
+
+        // На сенсорном управлении паузой служат кнопки: «Пауза» под полем в игре и
+        // «Продолжить» на экране паузы (плюс касание свободного места там же)
+        pauseBtn.addEventListener('click', () => {
+            if (state === 'playing') togglePause();
+        });
+        pauseResumeBtn.addEventListener('click', () => {
+            if (state === 'paused') togglePause();
+        });
+        pauseIndicator.addEventListener('click', (e) => {
+            if (e.target === pauseIndicator && state === 'paused') togglePause();
+        });
+        // «Заново» на экране паузы: полный сброс текущего режима без выхода в меню
+        pauseRestartBtn.addEventListener('click', () => {
+            sfx('ui');
+            resetGame();
+            state = 'playing';
+            pauseIndicator.classList.remove('visible');
+            document.body.classList.remove('dimmed');
+        });
+
+        // ===== СЕНСОРНЫЕ КНОПКИ УПРАВЛЕНИЯ =====
+        // Вибрация как отклик на попадания и потери — только где API есть
+        function buzz(pattern) {
+            if (!touchUI) return;
+            try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (err) { /* нет API */ }
+        }
+
+        // Крестовина PackMan: нажатие задаёт направление, свайпы работают как прежде
+        document.querySelectorAll('#dpad .pad-btn').forEach(b => {
+            b.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                ensureAudio();
+                if (mode === 'pack' && state === 'playing') pk.want = b.dataset.dir;
+            });
+        });
+
+        // Кнопка выстрела: «Дуэль» — запуск мяча, «Арканоид» — пуск мяча или лазер
+        fireBtn.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            ensureAudio();
+            if (state !== 'playing') return;
+            if (mode === 'duel') {
+                if (launcher.charged && !playerBall.active) spawnPlayerBall();
+            } else if (mode === 'breakout') {
+                if (!bk.ballLaunched) bkLaunchBall(bk.balls[0]);
+                else bkFireLaser();
+            }
+        });
+
+        // Кнопка паузы видна только в игре на сенсорном управлении. Следит главный цикл:
+        // state меняется во многих местах (пауза, гейм-овер, уровни) — так ни одно не пропустим.
+        // Вместе с ней — крестовина PackMan и кнопка выстрела
+        let chromeKey = '';
+        function syncChrome() {
+            const dpadOn = touchUI && mode === 'pack' && state === 'playing';
+            const fireOn = touchUI && state === 'playing' &&
+                (mode === 'duel' || (mode === 'breakout' && (bk.powerTimer.laser > 0 || !bk.ballLaunched)));
+            // ключ — из ВХОДНЫХ состояний (заряд, лазер, пуск), а не из отрисованного
+            // текста: иначе смена «ПУСК»→«ЛАЗЕР» не меняла ключ и метка не обновлялась
+            const fireState = !fireOn ? '' : mode === 'duel'
+                ? 'duel' + (launcher.charged && !playerBall.active ? '+charged' : '')
+                : 'bk' + (!bk.ballLaunched ? '+launch' : '') + (bk.powerTimer.laser > 0 ? '+laser' : '');
+            const key = state + '|' + (touchUI ? 1 : 0) + '|' + mode + '|' + dpadOn + '|' + fireState;
+            if (key === chromeKey) return;
+            chromeKey = key;
+            pauseBtn.classList.toggle('shown', touchUI && state === 'playing');
+            dpad.classList.toggle('shown', dpadOn);
+            hint.classList.toggle('hidden', dpadOn); // крестовина не должна накрывать подсказку
+            fireBtn.classList.toggle('shown', fireOn);
+            if (fireOn) {
+                let label = 'ОГОНЬ';
+                if (mode === 'duel') {
+                    fireBtn.classList.toggle('charged', launcher.charged && !playerBall.active);
+                } else {
+                    label = !bk.ballLaunched ? 'ПУСК' : 'ЛАЗЕР';
+                    fireBtn.classList.toggle('charged', !bk.ballLaunched || bk.powerTimer.laser > 0);
+                }
+                if (fireBtn.textContent !== label) fireBtn.textContent = label;
+            } else {
+                fireBtn.classList.remove('charged');
+            }
+        }
+
+        // Сенсорная механика страницы: долгое касание не вызывает контекстное меню,
+        // pinch-zoom в iOS Safari (он игнорирует user-scalable=no) отключён
+        canvas.addEventListener('contextmenu', e => e.preventDefault());
+        document.addEventListener('gesturestart', e => e.preventDefault());
+
+        // Приложение ушло в фон (звонок, кнопка «Домой») — игра ставится на паузу,
+        // а не проигрывается вслепую
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && state === 'playing' && mode) togglePause();
+        });
+
+        function bkKeyLeft() {
+            return keys['ArrowLeft'] || keys['a'] || keys['A'] || keys['ф'] || keys['Ф'];
+        }
+
+        function bkKeyRight() {
+            return keys['ArrowRight'] || keys['d'] || keys['D'] || keys['в'] || keys['В'];
+        }
+
+        // ============ ЛОГИКА ДУЭЛИ ============
+        function updateDuel(dt) {
+            const t = Math.min(dt / 1000, 0.05);
+
+            duel.playerScoreScale += (1 - duel.playerScoreScale) * Math.min(t * 8, 1);
+            duel.enemyScoreScale += (1 - duel.enemyScoreScale) * Math.min(t * 8, 1);
+            if (launcher.reloadFlash > 0) launcher.reloadFlash = Math.max(0, launcher.reloadFlash - t * 3);
+
+            playerBall.spawnScale += (1 - playerBall.spawnScale) * Math.min(t * 10, 1);
+            enemyBall.spawnScale += (1 - enemyBall.spawnScale) * Math.min(t * 10, 1);
+            if (playerBall.hitFlash > 0) playerBall.hitFlash = Math.max(0, playerBall.hitFlash - t * 4);
+            if (enemyBall.hitFlash > 0) enemyBall.hitFlash = Math.max(0, enemyBall.hitFlash - t * 4);
+
+            if (state !== 'playing') return;
+
+            if (keys['w'] || keys['W'] || keys['ц'] || keys['Ц'] || keys['ArrowUp']) duelPaddle.y -= duelPaddle.speed;
+            if (keys['s'] || keys['S'] || keys['ы'] || keys['Ы'] || keys['ArrowDown']) duelPaddle.y += duelPaddle.speed;
+            duelPaddle.y = Math.max(0, Math.min(H - duelPaddle.h, duelPaddle.y));
+
+            // ===== Мяч игрока =====
+            if (playerBall.active) {
+                playerBall.x += playerBall.vx;
+                playerBall.y += playerBall.vy;
+
+                if (playerBall.y <= 0) {
+                    playerBall.y = 0;
+                    playerBall.vy = -playerBall.vy;
+                    playerBall.hitFlash = 1;
+                    sfx('hit');
+                }
+                if (playerBall.y + playerBall.size >= H) {
+                    playerBall.y = H - playerBall.size;
+                    playerBall.vy = -playerBall.vy;
+                    playerBall.hitFlash = 1;
+                    sfx('hit');
+                }
+                if (playerBall.x + playerBall.size >= W) {
+                    playerBall.x = W - playerBall.size;
+                    playerBall.vx = -playerBall.vx;
+                    playerBall.hitFlash = 1;
+                    sfx('hit');
+                }
+                if (playerBall.x <= 0) {
+                    playerBall.x = 0;
+                    playerBall.vx = -playerBall.vx;
+                    playerBall.hitFlash = 1;
+                    sfx('hit');
+                }
+
+                if (
+                    playerBall.vx < 0 &&
+                    playerBall.x <= duelPaddle.x + duelPaddle.w &&
+                    playerBall.x + playerBall.size >= duelPaddle.x &&
+                    playerBall.y + playerBall.size >= duelPaddle.y &&
+                    playerBall.y <= duelPaddle.y + duelPaddle.h
+                ) {
+                    playerBall.x = duelPaddle.x + duelPaddle.w;
+                    playerBall.vx = -playerBall.vx;
+                    playerBall.hitFlash = 1;
+                    sfx('paddle');
+                    spawnParticles(duelPaddle.x + duelPaddle.w, playerBall.y + playerBall.size / 2, duelPaddle.color, 8);
+                }
+            }
+
+            // ===== Мяч противника =====
+            if (enemyBall.active) {
+                enemyBall.x += enemyBall.vx;
+                enemyBall.y += enemyBall.vy;
+
+                if (enemyBall.y <= 0) {
+                    enemyBall.y = 0;
+                    enemyBall.vy = -enemyBall.vy;
+                    enemyBall.hitFlash = 1;
+                    sfx('hit');
+                }
+                if (enemyBall.y + enemyBall.size >= H) {
+                    enemyBall.y = H - enemyBall.size;
+                    enemyBall.vy = -enemyBall.vy;
+                    enemyBall.hitFlash = 1;
+                    sfx('hit');
+                }
+                if (enemyBall.x + enemyBall.size >= W) {
+                    enemyBall.x = W - enemyBall.size;
+                    enemyBall.vx = -enemyBall.vx;
+                    enemyBall.hitFlash = 1;
+                    sfx('hit');
+                }
+                if (enemyBall.x <= 0) {
+                    enemyBall.x = 0;
+                    enemyBall.vx = -enemyBall.vx;
+                    enemyBall.hitFlash = 1;
+                    sfx('hit');
+                }
+
+                // Чужой мяч касается ракетки игрока — перезарядка запускателя
+                if (
+                    enemyBall.vx < 0 &&
+                    enemyBall.x <= duelPaddle.x + duelPaddle.w &&
+                    enemyBall.x + enemyBall.size >= duelPaddle.x &&
+                    enemyBall.y + enemyBall.size >= duelPaddle.y &&
+                    enemyBall.y <= duelPaddle.y + duelPaddle.h
+                ) {
+                    enemyBall.x = duelPaddle.x + duelPaddle.w;
+                    enemyBall.vx = -enemyBall.vx;
+                    enemyBall.hitFlash = 1;
+                    sfx('paddle');
+                    launcher.charged = true;
+                    launcher.reloadFlash = 1;
+                    spawnParticles(duelPaddle.x + duelPaddle.w, enemyBall.y + enemyBall.size / 2, playerBall.glow, 12);
+                }
+            }
+
+            // ===== Столкновение мячей =====
+            if (playerBall.active && enemyBall.active) {
+                const dx = (playerBall.x + playerBall.size / 2) - (enemyBall.x + enemyBall.size / 2);
+                const dy = (playerBall.y + playerBall.size / 2) - (enemyBall.y + enemyBall.size / 2);
+                const dist = Math.hypot(dx, dy);
+                const minDist = (playerBall.size + enemyBall.size) / 2;
+
+                if (dist < minDist) {
+                    duel.playerScore++;
+                    duel.playerScoreScale = 1.6;
+                    sfx('score');
+
+                    playerBall.hitFlash = 1;
+                    enemyBall.hitFlash = 1;
+
+                    const cx = (playerBall.x + playerBall.size / 2 + enemyBall.x + enemyBall.size / 2) / 2;
+                    const cy = (playerBall.y + playerBall.size / 2 + enemyBall.y + enemyBall.size / 2) / 2;
+                    spawnParticles(cx, cy, playerBall.glow, 12);
+                    spawnParticles(cx, cy, enemyBall.glow, 12);
+
+                    playerBall.active = false;
+                    enemyBall.active = false;
+
+                    checkWinDuel();
+
+                    if (state === 'playing') {
+                        spawnEnemyBall();
+                    }
+                }
+            }
+        }
+
+        function checkWinDuel() {
+            if (duel.playerScore >= DUEL_WIN_SCORE || duel.enemyScore >= DUEL_WIN_SCORE) {
+                state = 'gameover';
+                const winner = duel.playerScore >= DUEL_WIN_SCORE ? 'Вы победили' : 'Вы проиграли';
+                sfx(winner === 'Вы победили' ? 'win' : 'lose');
+                showGameOver(winner, `${duel.playerScore} : ${duel.enemyScore}`);
+            }
+        }
+
+        // ============ ЛОГИКА РЕЖИМА «ВВЕРХ НОГАМИ» ============
+        // Зеркало «Одиночной»: ракетка игрока у верхнего края, мяч летит вверх.
+        // spawnScale/hitFlash мяча анимируются в update() до диспетчеризации режимов
+        function updateUpside(dt) {
+            const t = Math.min(dt / 1000, 0.05);
+
+            soloPaddle.scoreScale += (1 - soloPaddle.scoreScale) * Math.min(t * 8, 1);
+
+            if (state !== 'playing') return;
+
+            // Управление ракеткой
+            const left = keys['a'] || keys['A'] || keys['ф'] || keys['Ф'] || keys['ArrowLeft'];
+            const right = keys['d'] || keys['D'] || keys['в'] || keys['В'] || keys['ArrowRight'];
+            if (left) soloPaddle.x -= soloPaddle.speed;
+            if (right) soloPaddle.x += soloPaddle.speed;
+            soloPaddle.x = Math.max(0, Math.min(W - soloPaddle.w, soloPaddle.x));
+
+            const b = ball; // единственный мяч режима
+
+            b.x += b.vx;
+            b.y += b.vy;
+
+                // Отскок от стен
+                if (b.x <= 0) {
+                    b.x = 0;
+                    b.vx = -b.vx;
+                    b.hitFlash = 1;
+                    sfx('hit');
+                }
+                if (b.x + b.size >= W) {
+                    b.x = W - b.size;
+                    b.vx = -b.vx;
+                    b.hitFlash = 1;
+                    sfx('hit');
+                }
+                // Отскок от нижнего края — ракетка теперь у верхнего
+                if (b.y + b.size >= H) {
+                    b.y = H - b.size;
+                    b.vy = -b.vy;
+                    b.hitFlash = 1;
+                    sfx('hit');
+                }
+
+                // Отскок от ракетки — мяч бьётся в её нижнюю грань
+                if (
+                    b.vy < 0 &&
+                    b.y <= soloPaddle.y + soloPaddle.h &&
+                    b.y + b.size >= soloPaddle.y &&
+                    b.x + b.size >= soloPaddle.x &&
+                    b.x <= soloPaddle.x + soloPaddle.w
+                ) {
+                    b.y = soloPaddle.y + soloPaddle.h;
+                    const hitPos = (b.x + b.size / 2 - (soloPaddle.x + soloPaddle.w / 2)) / (soloPaddle.w / 2);
+                    const angle = hitPos * Math.PI / 3;
+                    b.speed = Math.min(b.speed + 0.25, 10);
+                    b.vx = Math.sin(angle) * b.speed;
+                    b.vy = Math.cos(angle) * b.speed;
+                    b.hitFlash = 1;
+                    sfx('paddle');
+                    spawnParticles(b.x + b.size / 2, soloPaddle.y + soloPaddle.h, b.glow, 8);
+                }
+
+                // Пропущенный мяч — улетел за верхний край
+                if (b.y + b.size < 0) {
+                    soloPaddle.score++;
+                    soloPaddle.scoreScale = 1.6;
+                    sfx('score');
+                    spawnParticles(b.x + b.size / 2, 4, NEON.pink, 14);
+                    checkWinUpside();
+
+                    if (state !== 'playing') return;
+                    resetBallUpside();
+                }
+        }
+
+        function checkWinUpside() {
+            if (soloPaddle.score >= WIN_SCORE) {
+                state = 'gameover';
+                sfx('lose');
+                showGameOver('Игра окончена', `Пропущено: ${soloPaddle.score}`);
+            }
+        }
+
+        // ============ ОБНОВЛЕНИЕ ============
+        function update(dt) {
+            updateParticles();
+            applyGlides(dt); // инерция после свайпа (сенсорное управление)
+
+            // «Арканоид» — собственный шаг обновления (как в оригинале, покадровый)
+            if (mode === 'breakout') {
+                if (state === 'playing') bkUpdate();
+                return;
+            }
+
+            // PackMan — тоже собственный шаг: фазы (готовность/смерть/уровень) внутри
+            if (mode === 'pack') {
+                if (state === 'playing') pkUpdate(dt);
+                return;
+            }
+
+            const t = Math.min(dt / 1000, 0.05);
+
+            player1.scoreScale += (1 - player1.scoreScale) * Math.min(t * 8, 1);
+            player2.scoreScale += (1 - player2.scoreScale) * Math.min(t * 8, 1);
+            soloPaddle.scoreScale += (1 - soloPaddle.scoreScale) * Math.min(t * 8, 1);
+            ball.spawnScale += (1 - ball.spawnScale) * Math.min(t * 10, 1);
+
+            if (ball.hitFlash > 0) {
+                ball.hitFlash = Math.max(0, ball.hitFlash - t * 4);
+            }
+
+            if (mode === 'duel') {
+                updateDuel(dt);
+                return;
+            }
+
+            if (state === 'playing') {
+                ballTrail.push({ x: ball.x, y: ball.y, life: 1 });
+                if (ballTrail.length > 12) ballTrail.shift();
+            }
+            for (let i = ballTrail.length - 1; i >= 0; i--) {
+                ballTrail[i].life -= t * 3;
+                if (ballTrail[i].life <= 0) ballTrail.splice(i, 1);
+            }
+
+            if (mode === 'upside') {
+                updateUpside(dt);
+                return;
+            }
+
+            if (state !== 'playing') return;
+
+            if (mode === 'duo') {
+                if (keys['w'] || keys['W'] || keys['ц'] || keys['Ц']) player1.y -= player1.speed;
+                if (keys['s'] || keys['S'] || keys['ы'] || keys['Ы']) player1.y += player1.speed;
+                if (keys['ArrowUp']) player2.y -= player2.speed;
+                if (keys['ArrowDown']) player2.y += player2.speed;
+
+                player1.y = Math.max(0, Math.min(H - player1.h, player1.y));
+                player2.y = Math.max(0, Math.min(H - player2.h, player2.y));
+            } else if (mode === 'solo') {
+                const left = keys['a'] || keys['A'] || keys['ф'] || keys['Ф'] || keys['ArrowLeft'];
+                const right = keys['d'] || keys['D'] || keys['в'] || keys['В'] || keys['ArrowRight'];
+
+                if (left) soloPaddle.x -= soloPaddle.speed;
+                if (right) soloPaddle.x += soloPaddle.speed;
+
+                soloPaddle.x = Math.max(0, Math.min(W - soloPaddle.w, soloPaddle.x));
+            }
+
+            ball.x += ball.vx;
+            ball.y += ball.vy;
+
+            if (mode === 'duo') {
+                if (ball.y <= 0) {
+                    ball.y = 0;
+                    ball.vy = -ball.vy;
+                    ball.hitFlash = 1;
+                    sfx('hit');
+                }
+                if (ball.y + ball.size >= H) {
+                    ball.y = H - ball.size;
+                    ball.vy = -ball.vy;
+                    ball.hitFlash = 1;
+                    sfx('hit');
+                }
+
+                if (
+                    ball.x <= player1.x + player1.w &&
+                    ball.x + ball.size >= player1.x &&
+                    ball.y + ball.size >= player1.y &&
+                    ball.y <= player1.y + player1.h &&
+                    ball.vx < 0
+                ) {
+                    ball.x = player1.x + player1.w;
+                    const hitPos = (ball.y + ball.size / 2 - (player1.y + player1.h / 2)) / (player1.h / 2);
+                    const angle = hitPos * Math.PI / 3;
+                    ball.speed = Math.min(ball.speed + 0.4, 12);
+                    ball.vx = Math.cos(angle) * ball.speed;
+                    ball.vy = Math.sin(angle) * ball.speed;
+                    ball.hitFlash = 1;
+                    sfx('paddle');
+                    ball.glowKey = 'p1'; // мяч «заряжается» цветом того, кто ударил
+                    spawnParticles(ball.x, ball.y + ball.size / 2, player1.color, 8);
+                }
+
+                if (
+                    ball.x + ball.size >= player2.x &&
+                    ball.x <= player2.x + player2.w &&
+                    ball.y + ball.size >= player2.y &&
+                    ball.y <= player2.y + player2.h &&
+                    ball.vx > 0
+                ) {
+                    ball.x = player2.x - ball.size;
+                    const hitPos = (ball.y + ball.size / 2 - (player2.y + player2.h / 2)) / (player2.h / 2);
+                    const angle = hitPos * Math.PI / 3;
+                    ball.speed = Math.min(ball.speed + 0.4, 12);
+                    ball.vx = -Math.cos(angle) * ball.speed;
+                    ball.vy = Math.sin(angle) * ball.speed;
+                    ball.hitFlash = 1;
+                    sfx('paddle');
+                    ball.glowKey = 'p2';
+                    spawnParticles(ball.x + ball.size, ball.y + ball.size / 2, player2.color, 8);
+                }
+
+                if (ball.x + ball.size < 0) {
+                    player2.score++;
+                    player2.scoreScale = 1.6;
+                    sfx('score');
+                    spawnParticles(4, ball.y + ball.size / 2, player2.color, 16);
+                    checkWinDuo();
+                    if (state === 'playing') resetBallDuo(1);
+                }
+                if (ball.x > W) {
+                    player1.score++;
+                    player1.scoreScale = 1.6;
+                    sfx('score');
+                    spawnParticles(W - 4, ball.y + ball.size / 2, player1.color, 16);
+                    checkWinDuo();
+                    if (state === 'playing') resetBallDuo(-1);
+                }
+            } else if (mode === 'solo') {
+                if (ball.x <= 0) {
+                    ball.x = 0;
+                    ball.vx = -ball.vx;
+                    ball.hitFlash = 1;
+                    sfx('hit');
+                }
+                if (ball.x + ball.size >= W) {
+                    ball.x = W - ball.size;
+                    ball.vx = -ball.vx;
+                    ball.hitFlash = 1;
+                    sfx('hit');
+                }
+                if (ball.y <= 0) {
+                    ball.y = 0;
+                    ball.vy = -ball.vy;
+                    ball.hitFlash = 1;
+                    sfx('hit');
+                }
+
+                if (
+                    ball.vy > 0 &&
+                    ball.y + ball.size >= soloPaddle.y &&
+                    ball.y <= soloPaddle.y + soloPaddle.h &&
+                    ball.x + ball.size >= soloPaddle.x &&
+                    ball.x <= soloPaddle.x + soloPaddle.w
+                ) {
+                    ball.y = soloPaddle.y - ball.size;
+                    const hitPos = (ball.x + ball.size / 2 - (soloPaddle.x + soloPaddle.w / 2)) / (soloPaddle.w / 2);
+                    const angle = hitPos * Math.PI / 3;
+                    ball.speed = Math.min(ball.speed + 0.4, 12);
+                    ball.vx = Math.sin(angle) * ball.speed;
+                    ball.vy = -Math.cos(angle) * ball.speed;
+                    ball.hitFlash = 1;
+                    sfx('paddle');
+                    spawnParticles(ball.x + ball.size / 2, soloPaddle.y, soloPaddle.color, 8);
+                }
+
+                if (ball.y > H) {
+                    soloPaddle.score++;
+                    soloPaddle.scoreScale = 1.6;
+                    sfx('score');
+                    spawnParticles(ball.x + ball.size / 2, H - 4, NEON.pink, 14);
+                    checkWinSolo();
+                    if (state === 'playing') resetBallSolo();
+                }
+            }
+        }
+
+        function checkWinDuo() {
+            if (player1.score >= WIN_SCORE || player2.score >= WIN_SCORE) {
+                state = 'gameover';
+                const winner = player1.score >= WIN_SCORE ? 'Игрок 1' : 'Игрок 2';
+                sfx('win');
+                showGameOver(winner, `${player1.score} : ${player2.score}`);
+            }
+        }
+
+        function checkWinSolo() {
+            if (soloPaddle.score >= WIN_SCORE) {
+                state = 'gameover';
+                sfx('lose');
+                showGameOver('Игра окончена', `Пропущено: ${soloPaddle.score}`);
+            }
+        }
+
+        // Итоговый экран: заголовок, подпись и кнопки «Играть снова» (или её замена) и «В меню»
+        function showGameOver(title, sub, againLabel = 'Играть снова', againAction = null) {
+            pauseIndicator.classList.remove('visible');
+            overlayTitle.textContent = title;
+            overlaySub.textContent = sub;
+            overlayMenu.innerHTML = '';
+
+            const againBtn = document.createElement('button');
+            againBtn.className = 'btn';
+            againBtn.textContent = againLabel;
+            againBtn.addEventListener('click', () => {
+                if (againAction) {
+                    againAction();
+                } else {
+                    resetGame();
+                    state = 'playing';
+                    hideOverlay();
+                }
+            });
+
+            const menuBtn = document.createElement('button');
+            menuBtn.className = 'btn';
+            menuBtn.textContent = 'В меню';
+            menuBtn.addEventListener('click', () => {
+                showMainMenu();
+            });
+
+            overlayMenu.appendChild(againBtn);
+            overlayMenu.appendChild(menuBtn);
+            showOverlay();
+        }
+
+        function showOverlay() {
+            // по умолчанию — плотное затемнение (гейм-овер, уровни Арканоида);
+            // главное меню делает фон прозрачным отдельно (см. showMainMenu)
+            overlay.classList.remove('clear');
+            canvas.classList.remove('plain');
+            document.body.classList.add('dimmed');
+            overlay.classList.remove('hidden');
+        }
+
+        function hideOverlay() {
+            // снимаем фокус с кнопки, чтобы Space не нажал её повторно во время игры
+            if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+            overlay.classList.add('hidden');
+            overlay.classList.remove('clear');
+            canvas.classList.remove('plain');
+            document.body.classList.remove('dimmed');
+        }
+
+        // ===== ПОЛНЫЙ ЭКРАН =====
+        // На телефоне без рамок браузера поле заметно крупнее. Кнопка есть только там,
+        // где API доступен (в Safari на iPhone его нет) — см. showMainMenu
+        function fullscreenLabel() {
+            return document.fullscreenElement ? 'Свернуть экран' : 'Во весь экран';
+        }
+
+        function toggleFullscreen() {
+            sfx('ui');
+            if (document.fullscreenElement) {
+                document.exitFullscreen().catch(() => {});
+            } else {
+                document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+            }
+        }
+
+        document.addEventListener('fullscreenchange', () => {
+            const b = overlayMenu.querySelector('.btn-sub');
+            if (b) b.textContent = fullscreenLabel();
+        });
+
+        // Подпись меню: на телефоне в вертикальной ориентации поле мелкое — советуем повернуть
+        function menuSubText() {
+            const portraitPhone = touchUI && window.innerHeight > window.innerWidth && window.innerWidth < 520;
+            return portraitPhone ? 'Выберите режим · поверните телефон — поле будет крупнее' : 'Выберите режим';
+        }
+
+        function showMainMenu() {
+            state = 'menu';
+            mode = null;
+            setView('pong');
+            statbar.classList.remove('visible');
+            pauseIndicator.classList.remove('visible');
+            hint.textContent = '';
+            ballTrail = [];
+            particles.length = 0;
+            overlayTitle.textContent = 'NEPONG';
+            overlaySub.textContent = menuSubText();
+            overlayMenu.innerHTML = '';
+
+            const modes = [
+                { id: 'solo', label: 'Одиночная игра' },
+                { id: 'duo', label: 'Два игрока' },
+                { id: 'duel', label: 'Дуэль мячей' },
+                { id: 'upside', label: 'Вверх ногами' },
+                { id: 'breakout', label: 'Арканоид' },
+                { id: 'pack', label: 'PackMan' }
+            ];
+
+            for (const m of modes) {
+                const btn = document.createElement('button');
+                btn.className = 'btn';
+                btn.textContent = m.label;
+                btn.addEventListener('click', () => startMode(m.id));
+                overlayMenu.appendChild(btn);
+            }
+            // второстепенные кнопки в один ряд: «Во весь экран», тема и звук
+            const subRow = document.createElement('div');
+            subRow.className = 'menu-sub';
+            if (document.documentElement.requestFullscreen) {
+                const fsBtn = document.createElement('button');
+                fsBtn.className = 'btn btn-sub';
+                fsBtn.type = 'button';
+                fsBtn.textContent = fullscreenLabel();
+                fsBtn.addEventListener('click', toggleFullscreen);
+                subRow.appendChild(fsBtn);
+            }
+            // переключатель темы: тёмная (обычная) и светлая — выбор запоминается
+            const tb = document.createElement('button');
+            tb.id = 'themeBtn';
+            tb.className = 'btn btn-sub';
+            tb.type = 'button';
+            tb.textContent = themeLabel();
+            tb.addEventListener('click', () => setTheme(themeName === 'light' ? 'dark' : 'light'));
+            subRow.appendChild(tb);
+            // кнопка звука: глушит эффекты сразу во всех режимах, выбор запоминается
+            const sb = document.createElement('button');
+            sb.id = 'soundBtn';
+            sb.className = 'btn btn-sub';
+            sb.type = 'button';
+            sb.textContent = soundLabel();
+            sb.addEventListener('click', () => setSound(!soundOn));
+            subRow.appendChild(sb);
+            overlayMenu.appendChild(subRow);
+            showOverlay();
+            overlay.classList.add('clear'); // сквозь меню видны мигающие плитки
+            canvas.classList.add('plain');  // рамка поля в меню спрятана
+            fitCanvas();
+        }
+
+        function startMode(m) {
+            mode = m;
+            resetGlides(); // инерция прошлого режима не докатывается в новый
+            setView(m === 'breakout' || m === 'pack' ? 'breakout' : 'pong');
+            statbar.classList.toggle('visible', m === 'breakout' || m === 'pack');
+            ensureAudio(); // клик по кнопке — жест пользователя, звук можно включать
+            sfx('ui');
+            setHint();
+            resetGame();
+            state = 'playing';
+            hideOverlay();
+            fitCanvas();
+        }
+
+        // ============ РЕЖИМ "АРКАНОИД" (бывший NEON BREAKOUT) ============
+        // Логика перенесена из первой игры без изменений: 6 уровней, бонусы, жизни, рекорд.
+        const W_REF = VIEW.breakout.w;
+        const H_REF = VIEW.breakout.h;
+
+        // localStorage недоступен в песочнице/приватном режиме: обращение бросает
+        // исключение и ломало загрузку всего скрипта (кнопки меню не появлялись).
+        // Рекорд читаем и пишем только через эти безопасные функции.
+        function bkLoadBest() {
+            try { return parseInt(localStorage.getItem('neonBreakoutBest') || '0', 10) || 0; }
+            catch (e) { return 0; }
+        }
+
+        // Звук вкл/выкл: кнопка в меню, выбор запоминается. beep() молчит при муте —
+        // один переключатель гасит эффекты сразу во всех режимах
+        let soundOn = true;
+        try { soundOn = localStorage.getItem('nepong-sound') !== 'off'; } catch (e) { /* хранилище недоступно */ }
+        function soundLabel() { return soundOn ? 'Звук: вкл' : 'Звук: выкл'; }
+        function setSound(on) {
+            soundOn = on;
+            try { localStorage.setItem('nepong-sound', on ? 'on' : 'off'); } catch (e) { /* не сохранится */ }
+            const b = document.getElementById('soundBtn');
+            if (b) b.textContent = soundLabel();
+            sfx('ui');
+        }
+
+        const bk = {
+            score: 0,
+            best: bkLoadBest(),
+            lives: 3,
+            level: 1,
+            paddle: null,
+            balls: [],
+            bricks: [],
+            powerups: [],
+            lasers: [],
+            shake: 0,
+            powerTimer: { wide: 0, slow: 0, laser: 0, multi: 0 },
+            ballLaunched: false,
+            mouseX: W_REF / 2,
+            useMouse: false
+        };
+
+        // ---------- Звук (Web Audio API, без файлов) ----------
+        let actx = null;
+        function ensureAudio() {
+            if (!actx) {
+                try { actx = new (window.AudioContext || window.webkitAudioContext)(); }
+                catch (e) { actx = null; }
+            }
+            if (actx && actx.state === 'suspended') actx.resume();
+        }
+        function beep(freq, dur, type, vol) {
+            if (!actx || !soundOn) return;
+            const t = actx.currentTime;
+            const osc = actx.createOscillator();
+            const g = actx.createGain();
+            osc.type = type || 'square';
+            osc.frequency.setValueAtTime(freq, t);
+            g.gain.setValueAtTime(0, t);
+            g.gain.linearRampToValueAtTime(vol || 0.08, t + 0.01);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+            osc.connect(g); g.connect(actx.destination);
+            osc.start(t); osc.stop(t + dur + 0.02);
+        }
+        function sfx(name) {
+            if (!actx) return;
+            switch (name) {
+                case 'hit':    beep(420, 0.06, 'square', 0.07); buzz(10); break;
+                case 'brick':  beep(660, 0.08, 'square', 0.08); setTimeout(() => beep(880, 0.06, 'square', 0.05), 30); buzz(15); break;
+                case 'paddle': beep(300, 0.07, 'triangle', 0.09); buzz(12); break;
+                case 'power':  beep(520, 0.08, 'sine', 0.1); setTimeout(() => beep(780, 0.1, 'sine', 0.1), 70); setTimeout(() => beep(1040, 0.12, 'sine', 0.08), 150); buzz(30); break;
+                case 'lose':   beep(220, 0.2, 'sawtooth', 0.1); setTimeout(() => beep(120, 0.3, 'sawtooth', 0.1), 120); buzz([80, 50, 80]); break;
+                case 'laser':  beep(900, 0.04, 'sawtooth', 0.05); break;
+                case 'score':  beep(660, 0.06, 'square', 0.09); setTimeout(() => beep(440, 0.1, 'square', 0.09), 70); break;
+                case 'shoot':  beep(880, 0.05, 'square', 0.08); setTimeout(() => beep(1170, 0.05, 'square', 0.06), 40); break;
+                case 'ui':     beep(520, 0.04, 'square', 0.05); break;
+                case 'level':  beep(523, 0.1, 'sine', 0.1); setTimeout(() => beep(659, 0.1, 'sine', 0.1), 100); setTimeout(() => beep(784, 0.1, 'sine', 0.1), 200); setTimeout(() => beep(1047, 0.2, 'sine', 0.1), 300); break;
+                case 'win':    [523, 659, 784, 1047, 1319].forEach((f, i) => setTimeout(() => beep(f, 0.18, 'sine', 0.1), i * 140)); break;
+            }
+        }
+
+        // ---------- Ракетка и мяч ----------
+        function bkMakePaddle() {
+            return { x: W_REF / 2, y: H_REF - 40, w: 86, h: 12, baseW: 86, speed: 8 };
+        }
+
+        function bkMakeBall(x, y, vx, vy) {
+            return { x, y, r: 7, vx, vy, trail: [] };
+        }
+
+        // ---------- Кирпичи и уровни ----------
+        // Яркая палитра NEON BREAKOUT — только у плиток Арканоида; остальные режимы монохромные
+        const COLORS = [
+            { c: '#ff2d95', hp: 1, pts: 10 },
+            { c: '#b026ff', hp: 1, pts: 15 },
+            { c: '#00f0ff', hp: 1, pts: 20 },
+            { c: '#39ff14', hp: 2, pts: 30 },
+            { c: '#ffe600', hp: 2, pts: 40 },
+            { c: '#ff8c00', hp: 3, pts: 60 },
+        ];
+
+        function bkBuildLevel(n) {
+            const bricks = [];
+            const cols = 10;
+            const rows = Math.min(4 + n, 8);
+            const bw = 42, bh = 18, gap = 4;
+            const totalW = cols * (bw + gap) - gap;
+            const offX = (W_REF - totalW) / 2;
+            const offY = 70;
+
+            // У каждого уровня свой узор
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    let skip = false;
+                    if (n === 2) { // ромб
+                        const dx = Math.abs(c - (cols - 1) / 2);
+                        const dy = Math.abs(r - (rows - 1) / 2);
+                        if (dx + dy > rows / 1.6) skip = true;
+                    } else if (n === 3) { // шахматы
+                        if ((r + c) % 2 === 1 && r > 1) skip = true;
+                    } else if (n === 4) { // рамка
+                        if (r > 0 && r < rows - 1 && c > 0 && c < cols - 1) skip = true;
+                    } else if (n >= 5) { // пирамида + крепкий центр
+                        const half = (cols - 1) / 2;
+                        if (Math.abs(c - half) > (rows - r)) skip = true;
+                    }
+                    if (skip) continue;
+
+                    let ci;
+                    if (n >= 4 && r === 0) ci = 5; // верхний ряд — крепкий
+                    else if (r < 2) ci = Math.min(r + 2, 5);
+                    else ci = Math.min(r, 5);
+                    const def = COLORS[ci];
+                    bricks.push({
+                        x: offX + c * (bw + gap),
+                        y: offY + r * (bh + gap),
+                        w: bw, h: bh,
+                        hp: def.hp, maxHp: def.hp,
+                        color: def.c, pts: def.pts,
+                        alive: true
+                    });
+                }
+            }
+            return bricks;
+        }
+
+        // ---------- Бонусы ----------
+        const POWER_TYPES = ['M', 'W', 'S', 'L', '+'];
+        function bkMaybeDropPowerup(brick) {
+            if (Math.random() < 0.16) {
+                const t = POWER_TYPES[Math.floor(Math.random() * POWER_TYPES.length)];
+                bk.powerups.push({ x: brick.x + brick.w / 2, y: brick.y + brick.h / 2, vy: 2.2, type: t, r: 9 });
+            }
+        }
+        function bkApplyPower(type) {
+            sfx('power');
+            switch (type) {
+                case 'M': // мультибол: каждый мяч делится на 3
+                    const newBalls = [];
+                    bk.balls.forEach(b => {
+                        for (let i = -1; i <= 1; i += 2) {
+                            const ang = Math.atan2(b.vy, b.vx) + i * 0.4;
+                            const sp = Math.hypot(b.vx, b.vy);
+                            newBalls.push(bkMakeBall(b.x, b.y, Math.cos(ang) * sp, Math.sin(ang) * sp));
+                        }
+                    });
+                    bk.balls = bk.balls.concat(newBalls);
+                    if (bk.balls.length > 9) bk.balls.length = 9;
+                    break;
+                case 'W': bk.powerTimer.wide = 600; bk.paddle.w = bk.paddle.baseW * 1.6; break;
+                case 'S': bk.powerTimer.slow = 500; bk.balls.forEach(b => { b.vx *= 0.6; b.vy *= 0.6; }); break;
+                case 'L': bk.powerTimer.laser = 480; break;
+                case '+': bk.lives = Math.min(bk.lives + 1, 5); updateHud(); break;
+            }
+        }
+
+        function bkFireLaser() {
+            if (bk.powerTimer.laser > 0) {
+                const p = bk.paddle;
+                bk.lasers.push({ x: p.x - p.w / 2 + 8, y: p.y, vy: -9 });
+                bk.lasers.push({ x: p.x + p.w / 2 - 8, y: p.y, vy: -9 });
+                sfx('laser');
+            }
+        }
+
+        // ---------- Панель счёта ----------
+        const elScore = document.getElementById('score');
+        const elLevel = document.getElementById('level');
+        const elLives = document.getElementById('lives');
+
+        function updateHud() {
+            elScore.textContent = bk.score;
+            elLevel.textContent = bk.level;
+            elLives.textContent = bk.lives;
+        }
+
+        function bkSaveBest() {
+            if (bk.score > bk.best) {
+                bk.best = bk.score;
+                try { localStorage.setItem('neonBreakoutBest', String(bk.best)); } catch (e) { /* хранилище недоступно */ }
+            }
+        }
+
+        // ---------- Ход игры ----------
+        function bkReset() {
+            bk.score = 0;
+            bk.lives = 3;
+            bk.level = 1;
+            bkInitLevel();
+        }
+
+        function bkInitLevel() {
+            bk.paddle = bkMakePaddle();
+            bk.bricks = bkBuildLevel(bk.level);
+            bk.powerups = [];
+            particles.length = 0;
+            bk.lasers = [];
+            bk.powerTimer = { wide: 0, slow: 0, laser: 0, multi: 0 };
+            // один мяч лежит на ракетке
+            const p = bk.paddle;
+            bk.balls = [bkMakeBall(p.x, p.y - 14, 0, 0)];
+            bk.ballLaunched = false;
+            updateHud();
+        }
+
+        function bkNextLevel() {
+            bk.level++;
+            if (bk.level > TOTAL_LEVELS) {
+                state = 'gameover';
+                sfx('win');
+                bkSaveBest();
+                showGameOver('Победа!', `Итоговый счёт: ${bk.score}`);
+                return;
+            }
+            bkInitLevel();
+            state = 'playing';
+            hideOverlay();
+        }
+
+        function bkLoseBall() {
+            bk.lives--;
+            updateHud();
+            sfx('lose');
+            bk.shake = 14;
+            if (bk.lives <= 0) {
+                state = 'gameover';
+                bkSaveBest();
+                showGameOver('Игра окончена', `Счёт: ${bk.score} · Рекорд: ${bk.best}`);
+                return;
+            }
+            // мяч возвращается на ракетку
+            const p = bk.paddle;
+            bk.balls = [bkMakeBall(p.x, p.y - 14, 0, 0)];
+            bk.ballLaunched = false;
+        }
+
+        function bkLevelClear() {
+            state = 'levelclear';
+            sfx('level');
+            const last = bk.level >= TOTAL_LEVELS;
+            // счёт дублируется в подзаголовке: панель счёта за затемнением оверлея не читается
+            showGameOver(`Уровень ${bk.level} пройден`,
+                `${last ? 'Все уровни пройдены' : `Следующий: уровень ${bk.level + 1}`} · Счёт: ${bk.score}`,
+                'Дальше', bkNextLevel);
+        }
+
+        function bkLaunchBall(b) {
+            const ang = (-Math.PI / 2) + (Math.random() * 0.5 - 0.25);
+            const sp = 4.4 + bk.level * 0.22;
+            b.vx = Math.cos(ang) * sp;
+            b.vy = Math.sin(ang) * sp;
+            bk.ballLaunched = true;
+        }
+
+        // ---------- Обновление ----------
+        function bkUpdate() {
+            const p = bk.paddle;
+
+            // Движение ракетки
+            if (bk.useMouse) {
+                p.x += (bk.mouseX - p.x) * 0.35;
+            } else {
+                if (bkKeyLeft()) p.x -= p.speed;
+                if (bkKeyRight()) p.x += p.speed;
+            }
+            p.x = Math.max(p.w / 2, Math.min(W_REF - p.w / 2, p.x));
+
+            // Таймеры бонусов
+            if (bk.powerTimer.wide > 0) { bk.powerTimer.wide--; if (bk.powerTimer.wide === 0) p.w = p.baseW; }
+            if (bk.powerTimer.slow > 0) bk.powerTimer.slow--;
+            if (bk.powerTimer.laser > 0) bk.powerTimer.laser--;
+            if (bk.shake > 0) bk.shake--;
+
+            // Мяч на ракетке (не запущен)
+            if (!bk.ballLaunched) {
+                bk.balls[0].x = p.x;
+                bk.balls[0].y = p.y - 14;
+                // запуск при движении ракетки
+                if (bk.useMouse || bkKeyLeft() || bkKeyRight()) {
+                    bkLaunchBall(bk.balls[0]);
+                }
+            }
+
+            // Мячи
+            for (let i = bk.balls.length - 1; i >= 0; i--) {
+                const b = bk.balls[i];
+                // хвост
+                b.trail.push({ x: b.x, y: b.y });
+                if (b.trail.length > 8) b.trail.shift();
+
+                b.x += b.vx;
+                b.y += b.vy;
+
+                // стены
+                if (b.x - b.r < 0) { b.x = b.r; b.vx = -b.vx; sfx('hit'); }
+                if (b.x + b.r > W_REF) { b.x = W_REF - b.r; b.vx = -b.vx; sfx('hit'); }
+                if (b.y - b.r < 0) { b.y = b.r; b.vy = -b.vy; sfx('hit'); }
+
+                // низ — мяч потерян
+                if (b.y - b.r > H_REF) {
+                    bk.balls.splice(i, 1);
+                    if (bk.balls.length === 0) { bkLoseBall(); return; }
+                    continue;
+                }
+
+                // столкновение с ракеткой
+                if (b.vy > 0 && b.y + b.r >= p.y && b.y - b.r <= p.y + p.h &&
+                    b.x >= p.x - p.w / 2 - b.r && b.x <= p.x + p.w / 2 + b.r) {
+                    const hit = (b.x - p.x) / (p.w / 2); // -1..1
+                    const ang = hit * (Math.PI / 3); // максимум 60°
+                    const sp = Math.max(4.5, Math.hypot(b.vx, b.vy));
+                    b.vx = Math.sin(ang) * sp;
+                    b.vy = -Math.abs(Math.cos(ang) * sp);
+                    b.y = p.y - b.r - 0.5;
+                    sfx('paddle');
+                    // минимальная скорость
+                    const cur = Math.hypot(b.vx, b.vy);
+                    if (cur < 4.5) { b.vx *= 4.5 / cur; b.vy *= 4.5 / cur; }
+                }
+
+                // столкновения с кирпичами
+                for (let bi = 0; bi < bk.bricks.length; bi++) {
+                    const br = bk.bricks[bi];
+                    if (!br.alive) continue;
+                    if (b.x + b.r > br.x && b.x - b.r < br.x + br.w &&
+                        b.y + b.r > br.y && b.y - b.r < br.y + br.h) {
+                        // определяем ось отскока
+                        const overlapX = Math.min(b.x + b.r - br.x, br.x + br.w - (b.x - b.r));
+                        const overlapY = Math.min(b.y + b.r - br.y, br.y + br.h - (b.y - b.r));
+                        if (overlapX < overlapY) b.vx = -b.vx;
+                        else b.vy = -b.vy;
+
+                        br.hp--;
+                        if (br.hp <= 0) {
+                            br.alive = false;
+                            bk.score += br.pts;
+                            spawnParticles(br.x + br.w / 2, br.y + br.h / 2, br.color, 14);
+                            bkMaybeDropPowerup(br);
+                            sfx('brick');
+                            bk.shake = Math.max(bk.shake, 4);
+                        } else {
+                            spawnParticles(br.x + br.w / 2, br.y + br.h / 2, br.color, 4);
+                            sfx('hit');
+                        }
+                        updateHud();
+                        break;
+                    }
+                }
+            }
+
+            // Падающие бонусы
+            for (let i = bk.powerups.length - 1; i >= 0; i--) {
+                const pu = bk.powerups[i];
+                pu.y += pu.vy;
+                if (pu.y > H_REF) { bk.powerups.splice(i, 1); continue; }
+                // пойман ракеткой
+                if (pu.y + pu.r >= p.y && pu.y - pu.r <= p.y + p.h &&
+                    pu.x >= p.x - p.w / 2 && pu.x <= p.x + p.w / 2) {
+                    bkApplyPower(pu.type);
+                    spawnParticles(pu.x, pu.y, NEON.yellow, 10);
+                    bk.powerups.splice(i, 1);
+                }
+            }
+
+            // Лазеры
+            for (let i = bk.lasers.length - 1; i >= 0; i--) {
+                const ls = bk.lasers[i];
+                ls.y += ls.vy;
+                if (ls.y < 0) { bk.lasers.splice(i, 1); continue; }
+                let hit = false;
+                for (let bi = 0; bi < bk.bricks.length; bi++) {
+                    const br = bk.bricks[bi];
+                    if (!br.alive) continue;
+                    if (ls.x > br.x && ls.x < br.x + br.w && ls.y > br.y && ls.y < br.y + br.h) {
+                        br.hp--;
+                        if (br.hp <= 0) {
+                            br.alive = false;
+                            bk.score += br.pts;
+                            spawnParticles(br.x + br.w / 2, br.y + br.h / 2, br.color, 12);
+                            bkMaybeDropPowerup(br);
+                            sfx('brick');
+                        } else {
+                            spawnParticles(ls.x, ls.y, br.color, 3);
+                            sfx('hit');
+                        }
+                        hit = true;
+                        updateHud();
+                        break;
+                    }
+                }
+                if (hit) bk.lasers.splice(i, 1);
+            }
+
+            // Уровень пройден?
+            const aliveBricks = bk.bricks.some(b => b.alive);
+            if (!aliveBricks) {
+                bkLevelClear();
+            }
+        }
+
+        // ---------- Отрисовка арканоида ----------
+        function bkRender() {
+            // кирпичи
+            bk.bricks.forEach(br => {
+                if (!br.alive) return;
+                const intensity = br.hp / br.maxHp;
+                ctx.save();
+                neon(br.color, 14);
+                ctx.fillStyle = br.color;
+                ctx.globalAlpha = 0.85 * intensity + 0.15;
+                ctx.fillRect(br.x, br.y, br.w, br.h);
+                // блик
+                ctx.globalAlpha = 0.35;
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(br.x, br.y, br.w, 3);
+                // рамка
+                ctx.globalAlpha = 1;
+                ctx.strokeStyle = br.color;
+                ctx.lineWidth = 1;
+                ctx.strokeRect(br.x + 0.5, br.y + 0.5, br.w - 1, br.h - 1);
+                ctx.restore();
+            });
+
+            drawParticles();
+
+            // бонусы
+            bk.powerups.forEach(pu => {
+                const colorMap = { M: NEON.cyan, W: NEON.green, S: NEON.purple, L: NEON.pink, '+': NEON.yellow };
+                const col = colorMap[pu.type];
+                ctx.save();
+                neon(col, 14);
+                ctx.fillStyle = col;
+                ctx.beginPath();
+                ctx.arc(pu.x, pu.y, pu.r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = NEON.paper; // подпись на цветной плитке бонуса: в светлой теме белая
+                ctx.font = 'bold 11px Courier New';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.shadowBlur = 0;
+                ctx.fillText(pu.type, pu.x, pu.y + 0.5);
+                ctx.restore();
+            });
+
+            // лазеры
+            bk.lasers.forEach(ls => {
+                ctx.save();
+                neon(NEON.pink, 10);
+                ctx.fillStyle = NEON.pink;
+                ctx.fillRect(ls.x - 1.5, ls.y - 8, 3, 12);
+                ctx.restore();
+            });
+
+            // мячи
+            bk.balls.forEach(b => {
+                // хвост
+                for (let i = 0; i < b.trail.length; i++) {
+                    const tp = b.trail[i];
+                    const a = (i + 1) / b.trail.length * 0.5;
+                    ctx.save();
+                    ctx.globalAlpha = a;
+                    neon(NEON.cyan, 10);
+                    ctx.fillStyle = NEON.cyan;
+                    ctx.beginPath();
+                    ctx.arc(tp.x, tp.y, b.r * ((i + 1) / b.trail.length), 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+                ctx.save();
+                neon(NEON.cyan, 16);
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            });
+
+            // ракетка
+            const p = bk.paddle;
+            const pcol = bk.powerTimer.laser > 0 ? NEON.pink : (bk.powerTimer.wide > 0 ? NEON.green : NEON.cyan);
+            ctx.save();
+            neon(pcol, 18);
+            ctx.fillStyle = pcol;
+            // скруглённая ракетка
+            const r = 4;
+            ctx.beginPath();
+            ctx.moveTo(p.x - p.w / 2 + r, p.y);
+            ctx.lineTo(p.x + p.w / 2 - r, p.y);
+            ctx.quadraticCurveTo(p.x + p.w / 2, p.y, p.x + p.w / 2, p.y + r);
+            ctx.lineTo(p.x + p.w / 2, p.y + p.h - r);
+            ctx.quadraticCurveTo(p.x + p.w / 2, p.y + p.h, p.x + p.w / 2 - r, p.y + p.h);
+            ctx.lineTo(p.x - p.w / 2 + r, p.y + p.h);
+            ctx.quadraticCurveTo(p.x - p.w / 2, p.y + p.h, p.x - p.w / 2, p.y + p.h - r);
+            ctx.lineTo(p.x - p.w / 2, p.y + r);
+            ctx.quadraticCurveTo(p.x - p.w / 2, p.y, p.x - p.w / 2 + r, p.y);
+            ctx.closePath();
+            ctx.fill();
+            // центральная полоска света
+            ctx.globalAlpha = 0.5;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(p.x - p.w / 2 + 4, p.y + 2, p.w - 8, 2);
+            ctx.restore();
+
+            // лазерные пушки
+            if (bk.powerTimer.laser > 0) {
+                ctx.save();
+                ctx.fillStyle = NEON.pink;
+                neon(NEON.pink, 10);
+                ctx.fillRect(p.x - p.w / 2 + 6, p.y - 4, 4, 4);
+                ctx.fillRect(p.x + p.w / 2 - 10, p.y - 4, 4, 4);
+                ctx.restore();
+            }
+
+            // подсказка запуска
+            if (state === 'playing' && !bk.ballLaunched) {
+                ctx.save();
+                ctx.fillStyle = inkA(0.6);
+                ctx.font = '12px Courier New';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'alphabetic';
+                const blink = Math.floor(performance.now() / 400) % 2;
+                if (blink) ctx.fillText('ДВИГАЙ, ЧТОБЫ ЗАПУСТИТЬ', W_REF / 2, p.y - 30);
+                ctx.restore();
+            }
+
+            // легенда бонусов — с стартового экрана NEON BREAKOUT; видна на первом уровне, пока мяч не запущен
+            if (state === 'playing' && !bk.ballLaunched && bk.level === 1) {
+                const legend = [
+                    ['M', 'МУЛЬТИБОЛ', NEON.cyan],
+                    ['W', 'ШИРОКАЯ РАКЕТКА', NEON.green],
+                    ['S', 'МЕДЛЕННЫЙ МЯЧ', NEON.purple],
+                    ['L', 'ЛАЗЕР', NEON.pink],
+                    ['+', 'ЖИЗНЬ', NEON.yellow],
+                ];
+                ctx.save();
+                ctx.textBaseline = 'middle';
+                ctx.textAlign = 'center';
+                ctx.font = 'bold 14px Courier New';
+                neon(NEON.yellow, 8);
+                ctx.fillStyle = NEON.yellow;
+                ctx.fillText('БОНУСЫ', W_REF / 2, 362);
+                legend.forEach((item, i) => {
+                    const x = 56 + (i % 2) * 190;
+                    const y = 398 + Math.floor(i / 2) * 26;
+                    ctx.textAlign = 'left';
+                    ctx.font = 'bold 13px Courier New';
+                    neon(item[2], 8);
+                    ctx.fillStyle = item[2];
+                    ctx.fillText(item[0], x, y);
+                    const kw = ctx.measureText(item[0]).width;
+                    ctx.font = '13px Courier New';
+                    ctx.shadowBlur = 0;
+                    ctx.fillStyle = inkA(0.75);
+                    ctx.fillText(' — ' + item[1], x + kw, y);
+                });
+                ctx.restore();
+            }
+
+            // индикаторы активных бонусов (шрифт крупнее оригинала: поле масштабируется вниз)
+            let py = 30;
+            const timers = [
+                { t: bk.powerTimer.wide, c: NEON.green, n: 'ШИРОКАЯ' },
+                { t: bk.powerTimer.slow, c: NEON.purple, n: 'МЕДЛЕННО' },
+                { t: bk.powerTimer.laser, c: NEON.pink, n: 'ЛАЗЕР' },
+            ];
+            timers.forEach(it => {
+                if (it.t > 0) {
+                    ctx.save();
+                    neon(it.c, 8);
+                    ctx.fillStyle = it.c;
+                    ctx.font = 'bold 12px Courier New';
+                    ctx.textAlign = 'left';
+                    ctx.fillText(it.n + ' ' + Math.ceil(it.t / 60), 10, py);
+                    ctx.restore();
+                    py += 16;
+                }
+            });
+        }
+
+        // ============ ОТРИСОВКА Понга ============
+        function drawBallGeneric(b) {
+            if (!b.active) return;
+
+            if (b.hitFlash > 0) {
+                const grow = 12 * b.hitFlash;
+                ctx.fillStyle = hexToRgba(b.glow, b.hitFlash * 0.35);
+                ctx.fillRect(
+                    Math.round(b.x - grow / 2),
+                    Math.round(b.y - grow / 2),
+                    b.size + grow,
+                    b.size + grow
+                );
+            }
+
+            const scaled = b.size * b.spawnScale;
+            const offset = (b.size - scaled) / 2;
+            ctx.save();
+            neon(b.glow, 16);
+            ctx.fillStyle = b.color;
+            ctx.fillRect(
+                Math.round(b.x + offset),
+                Math.round(b.y + offset),
+                Math.round(scaled),
+                Math.round(scaled)
+            );
+            ctx.restore();
+        }
+
+        function drawTrailBall() {
+            for (let i = 0; i < ballTrail.length; i++) {
+                const p = ballTrail[i];
+                ctx.fillStyle = hexToRgba(ball.glow, p.life * 0.25);
+                ctx.fillRect(Math.round(p.x), Math.round(p.y), ball.size, ball.size);
+            }
+
+            if (ball.hitFlash > 0) {
+                const grow = 8 * ball.hitFlash;
+                ctx.fillStyle = hexToRgba(ball.glow, ball.hitFlash * 0.35);
+                ctx.fillRect(
+                    Math.round(ball.x - grow / 2),
+                    Math.round(ball.y - grow / 2),
+                    ball.size + grow,
+                    ball.size + grow
+                );
+            }
+
+            const scaled = ball.size * ball.spawnScale;
+            const offset = (ball.size - scaled) / 2;
+            ctx.save();
+            neon(ball.glow, 16);
+            ctx.fillStyle = ball.color;
+            ctx.fillRect(
+                Math.round(ball.x + offset),
+                Math.round(ball.y + offset),
+                Math.round(scaled),
+                Math.round(scaled)
+            );
+            ctx.restore();
+        }
+
+        function drawLauncher() {
+            const lw = 8;
+            const lh = 28;
+            const lx = duelPaddle.x + duelPaddle.w;
+            const ly = duelPaddle.y + duelPaddle.h / 2 - lh / 2;
+
+            if (launcher.reloadFlash > 0) {
+                const f = launcher.reloadFlash;
+                const grow = 8 * f;
+                ctx.fillStyle = hexToRgba(playerBall.glow, f * 0.4);
+                ctx.fillRect(
+                    Math.round(lx - grow / 2),
+                    Math.round(ly - grow / 2),
+                    lw + grow,
+                    lh + grow
+                );
+            }
+
+            if (launcher.charged) {
+                drawRect(lx, ly, lw, lh, playerBall.glow, 14);
+            } else {
+                drawRect(lx, ly, lw, lh, '#333', 0);
+            }
+        }
+
+        // Заставка меню из NEON BREAKOUT: время от времени в темноте вспыхивает
+        // кирпич, медленно «дышит» загадочным неоновым светом и тает.
+        // Ритм: глобальный цикл 24 с делится на 6 слотов-окон; в каждом окне
+        // кирпич либо пропускается, либо живёт ~3.5 с — поэтому одновременно
+        // на поле не больше двух-трёх плиток. Эффект — чистая функция времени,
+        // без состояния: не сбивается при выходе из режима обратно в меню
+        function drawMenuIdle() {
+            const t = performance.now() * 0.001;
+            const COLS = 8, ROWS = 5, SLOTS = 6;
+            const CELLS = COLS * ROWS;
+            const T = 24, WIN = T / SLOTS, LIFE = 3.5;
+
+            for (let i = 0; i < SLOTS; i++) {
+                // детерминированный «шум» из номера слота — раскладка стабильна
+                const h = (n) => {
+                    const s = Math.sin(i * 127.1 + n * 311.7) * 43758.5453;
+                    return s - Math.floor(s);
+                };
+
+                // у слота одно окно за глобальный цикл; старт дрожит на ±1.2 с,
+                // поэтому окна иногда наезжают друг на друга (но не сильнее 2–3 плиток)
+                let alpha = 0, scale = 0.3, cycle = null;
+                const g0 = Math.floor(t / T);
+                for (const g of [g0 - 1, g0]) {
+                    if (h(g * 13 + 2) > 0.62) continue;      // «время от времени»: окно пропущено
+                    const start = g * T + i * WIN + (h(g * 7 + 1) - 0.5) * 2.4;
+                    const local = t - start;
+                    if (local < 0 || local > LIFE) continue;
+                    cycle = g;
+
+                    const fadeIn = 1, fadeOut = 1.1;
+                    if (local < fadeIn) {                    // плавное появление
+                        const k = local / fadeIn;
+                        const e = k * k * (3 - 2 * k);       // smoothstep
+                        alpha = e;
+                        scale = 0.3 + 0.7 * e;
+                    } else if (local > LIFE - fadeOut) {     // медленное растворение
+                        const k = (LIFE - local) / fadeOut;
+                        alpha = k * k * (3 - 2 * k);
+                        scale = 1;
+                    } else {
+                        alpha = 1;
+                        scale = 1;
+                    }
+                }
+                if (cycle === null) continue;                // сейчас кирпича нет
+
+                // таинственное «дыхание»: медленный пульс + редкие почти полные
+                // провалы яркости, как у неоновой вывески в тумане
+                alpha *= 0.45 + 0.3 * (0.5 + 0.5 * Math.sin(t * 1.5 + i * 2.7));
+                if (Math.sin(t * 0.8 + i * 4.2) > 0.93) alpha *= 0.3;
+
+                // в каждом новом цикле кирпич вспыхивает в другом месте и другим цветом
+                const cell = (i * 7 + cycle * 13 + Math.floor(h(cycle * 5 + 3) * 5)) % CELLS;
+                const x = 70 + (cell % COLS) * ((W - 140 - 42) / (COLS - 1));
+                const y = 70 + Math.floor(cell / COLS) * ((H - 160) / ROWS);
+                const col = COLORS[(i + cycle) % COLORS.length].c;
+
+                const bw = 42 * scale, bh = 18 * scale;
+                const bx = x + (42 - bw) / 2, by = y + (18 - bh) / 2;
+
+                ctx.save();
+                ctx.fillStyle = col;
+                // широкий тусклый ореол — свечение, разлитое вокруг плитки
+                neon(col, 30);
+                ctx.globalAlpha = alpha * 0.3;
+                ctx.fillRect(bx, by, bw, bh);
+                // чёткое ядро
+                neon(col, 12);
+                ctx.globalAlpha = alpha * 0.85;
+                ctx.fillRect(bx, by, bw, bh);
+                ctx.restore();
+            }
+        }
+
+        function draw() {
+            ctx.setTransform(K, 0, 0, K, 0, 0);
+
+            // тряска экрана — только в арканоиде и только во время игры
+            if (mode === 'breakout' && state === 'playing' && bk.shake > 0) {
+                ctx.translate((Math.random() - 0.5) * bk.shake, (Math.random() - 0.5) * bk.shake);
+            }
+
+            // очистка
+            ctx.clearRect(-20, -20, W + 40, H + 40);
+            drawGrid();
+
+            if (state === 'menu') {
+                drawMenuIdle();
+                return;
+            }
+
+            if (mode === 'breakout') {
+                bkRender();
+                return;
+            }
+
+            if (mode === 'pack') {
+                pkRender();
+                return;
+            }
+
+            if (mode === 'duo') {
+                drawCenterLine();
+                drawScoreDuo();
+                drawRect(player1.x, player1.y, player1.w, player1.h, player1.color);
+                drawRect(player2.x, player2.y, player2.w, player2.h, player2.color);
+                drawTrailBall();
+            } else if (mode === 'solo') {
+                drawScoreSolo();
+                drawRect(soloPaddle.x, soloPaddle.y, soloPaddle.w, soloPaddle.h, soloPaddle.color);
+                drawTrailBall();
+            } else if (mode === 'duel') {
+                drawCenterLine();
+                drawScoreDuel();
+
+                drawRect(duelPaddle.x, duelPaddle.y, duelPaddle.w, duelPaddle.h, duelPaddle.color);
+                drawLauncher();
+
+                drawBallGeneric(playerBall);
+                drawBallGeneric(enemyBall);
+            } else if (mode === 'upside') {
+                drawScoreUpside();
+                drawRect(soloPaddle.x, soloPaddle.y, soloPaddle.w, soloPaddle.h, soloPaddle.color);
+                drawTrailBall();
+            }
+
+            drawParticles();
+        }
+
+        function loop(time) {
+            const dt = Math.min(time - lastTime, 100);
+            lastTime = time;
+            accumulator += dt;
+
+            // Допуск 2 мс: на 60 Гц шаг выполняется в каждом кадре, а не через кадр из-за дрожи тайминга
+            if (accumulator >= STEP - 2) {
+                update(STEP);
+                accumulator -= STEP;
+                if (accumulator < 0) accumulator = 0;
+            }
+            while (accumulator >= STEP) {
+                update(STEP);
+                accumulator -= STEP;
+            }
+
+            syncChrome(); // кнопка паузы: видна только в игре на сенсорном управлении
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        // ============ РЕЖИМ "PACKMAN" ============
+        // Правила культового оригинала: лабиринт 28×31, 244 точки и 4 энержайзера,
+        // четыре призрака с их классическими целями (Блинки — на Пака, Пинки — на 4
+        // клетки вперёд, Инки — удвоенный вектор через Блинки, Клайд — до 8 клеток),
+        // чередование рассредоточения и преследования, страх с нарастающей ценой
+        // призрака (200-400-800-1600), глаза возвращаются в дом, туннель по бокам,
+        // фрукты на 70-й и 170-й точке, 3 жизни. Стиль — с присланной картинки:
+        // тёмно-синее поле, синие неоновые стены-полосы со свечением, белые точки,
+        // золотой Пак и четвёрка светящихся призраков. Палитра режима своя
+        // (как плитки Арканоида) и от темы страницы не зависит.
+        const PK_COLS = 28, PK_ROWS = 31;
+        const PK_MAZE = [
+            '############################',
+            '#............##............#',
+            '#.####.#####.##.#####.####.#',
+            '#o####.#####.##.#####.####o#',
+            '#.####.#####.##.#####.####.#',
+            '#..........................#',
+            '#.####.##.########.##.####.#',
+            '#.####.##.########.##.####.#',
+            '#......##....##....##......#',
+            '######.##### ## #####.######',
+            '     #.##### ## #####.#     ',
+            '     #.##          ##.#     ',
+            '     #.## ###--### ##.#     ',
+            '######.## #      # ##.######',
+            '      .   #      #   .      ',
+            '######.## #      # ##.######',
+            '     #.## ######## ##.#     ',
+            '     #.##          ##.#     ',
+            '     #.## ######## ##.#     ',
+            '######.## ######## ##.######',
+            '#............##............#',
+            '#.####.#####.##.#####.####.#',
+            '#.####.#####.##.#####.####.#',
+            '#o..##.......  .......##..o#',
+            '###.##.##.########.##.##.###',
+            '###.##.##.########.##.##.###',
+            '#......##....##....##......#',
+            '#.##########.##.##########.#',
+            '#.##########.##.##########.#',
+            '#..........................#',
+            '############################'
+        ];
+
+        const PK_TS = VIEW.breakout.w / PK_COLS;                       // клетка в логических пикселях
+        const PK_TOP = (VIEW.breakout.h - PK_ROWS * PK_TS) / 2;        // лабиринт по центру поля
+        const PK_DIRS = { l: [-1, 0], r: [1, 0], u: [0, -1], d: [0, 1] };
+        const PK_OPP = { l: 'r', r: 'l', u: 'd', d: 'u' };
+
+        // чередование рассредоточения и преследования — как в оригинале
+        const PK_MODE_DUR = [7, 20, 7, 20, 5, 20, 5, Infinity];
+
+        function pkLoadBest() {
+            try { return parseInt(localStorage.getItem('packBest') || '0', 10) || 0; }
+            catch (e) { return 0; }
+        }
+
+        const pk = {
+            score: 0,
+            best: pkLoadBest(),
+            lives: 3,
+            level: 1,
+            dots: null,          // Uint8Array: 0 — пусто, 1 — точка, 2 — энержайзер
+            dotsLeft: 0,
+            dotsEaten: 0,
+            pac: { x: 14, y: 23.5, dir: 'l', moving: false },
+            want: 'l',           // желаемое направление (поворот — в центре клетки)
+            ghosts: [],
+            phase: 'ready',      // ready | play | dying | clear
+            phaseT: 0,
+            frightT: 0,          // секунды страха, 0 — не активен
+            combo: 0,            // съеденные во время страха: 200-400-800-1600
+            modeIdx: 0, modeT: 0,
+            fruit: null,         // { t, pts }
+            pops: [],            // всплывающие очки
+            wakaAlt: false,
+            pacSpeed: 7,
+            bars: null           // предрассчитанные полосы стен
+        };
+
+        // ---------- Лабиринт ----------
+        function pkTileAt(c, r) {
+            while (c < 0) c += PK_COLS;   // туннель: края лабиринта соединены
+            while (c >= PK_COLS) c -= PK_COLS;
+            if (r < 0 || r >= PK_ROWS) return '#';
+            return PK_MAZE[r][c];
+        }
+
+        function pkPassable(c, r) {
+            const t = pkTileAt(c, r);
+            return t !== '#' && t !== '-'; // '-' — дверь дома: проход только в скриптованных фазах
+        }
+
+        function pkPassableFrom(x, y, dir) {
+            return pkPassable(Math.floor(x) + PK_DIRS[dir][0], Math.floor(y) + PK_DIRS[dir][1]);
+        }
+
+        // Полосы стен: максимальные прогоны '#' длиной ≥2 по строке и по столбцу.
+        // Пересечения дают «плюсы», одиночные клетки — маленькие скруглённые блоки:
+        // получается ровно стилистика картинки
+        function pkBuildBars() {
+            const bars = { h: [], v: [], iso: [] };
+            const covered = new Uint8Array(PK_COLS * PK_ROWS);
+            for (let r = 0; r < PK_ROWS; r++) {
+                let c = 0;
+                while (c < PK_COLS) {
+                    if (PK_MAZE[r][c] === '#') {
+                        let c1 = c;
+                        while (c1 + 1 < PK_COLS && PK_MAZE[r][c1 + 1] === '#') c1++;
+                        if (c1 > c) {
+                            bars.h.push({ c, r, len: c1 - c + 1 });
+                            for (let i = c; i <= c1; i++) covered[r * PK_COLS + i] = 1;
+                        }
+                        c = c1 + 1;
+                    } else c++;
+                }
+            }
+            for (let c = 0; c < PK_COLS; c++) {
+                let r = 0;
+                while (r < PK_ROWS) {
+                    if (PK_MAZE[r][c] === '#') {
+                        let r1 = r;
+                        while (r1 + 1 < PK_ROWS && PK_MAZE[r1 + 1][c] === '#') r1++;
+                        if (r1 > r) bars.v.push({ c, r, len: r1 - r + 1 });
+                        else if (!covered[r * PK_COLS + c]) bars.iso.push({ c, r });
+                        r = r1 + 1;
+                    } else r++;
+                }
+            }
+            return bars;
+        }
+
+        function pkBuildLevel() {
+            pk.dots = new Uint8Array(PK_COLS * PK_ROWS);
+            pk.dotsLeft = 0;
+            pk.dotsEaten = 0;
+            for (let r = 0; r < PK_ROWS; r++) {
+                for (let c = 0; c < PK_COLS; c++) {
+                    const ch = PK_MAZE[r][c];
+                    if (ch === '.' || ch === 'o') { pk.dots[r * PK_COLS + c] = ch === 'o' ? 2 : 1; pk.dotsLeft++; }
+                }
+            }
+            pk.bars = pkBuildBars();
+            pk.fruit = null;
+            pkSpeedForLevel();
+            pkResetPositions();
+        }
+
+        function pkSpeedForLevel() {
+            pk.pacSpeed = Math.min(9, 7 + (pk.level - 1) * 0.35);
+        }
+
+        function pkFrightDur() { return Math.max(2, 7 - (pk.level - 1)); }
+
+        function pkResetPositions() {
+            const p = pk.pac;
+            p.x = 14; p.y = 23.5; p.dir = 'l'; p.moving = false;
+            pk.want = 'l';
+            pk.frightT = 0; pk.combo = 0;
+            pk.modeIdx = 0; pk.modeT = 0;
+            pk.pops = [];
+            const mk = (name, color, scatter, x, y, phase, houseT) =>
+                ({ name, color, scatter, x, y, dir: 'l', phase, houseT: houseT || 0, bob: 1 });
+            pk.ghosts = [
+                mk('blinky', '#ff3352', { c: 26, r: -2 }, 14, 11.5, 'out'),
+                mk('pinky', '#c98bff', { c: 1, r: -2 }, 14, 14.5, 'house', 1.5),
+                mk('inky', '#2ee6a8', { c: 26, r: 31 }, 12, 14.5, 'house', 4),
+                mk('clyde', '#ffa426', { c: 1, r: 31 }, 16, 14.5, 'house', 7)
+            ];
+            pk.phase = 'ready';
+            pk.phaseT = 0;
+            particles.length = 0;
+        }
+
+        function pkReset() {
+            pk.score = 0;
+            pk.lives = 3;
+            pk.level = 1;
+            pkBuildLevel();
+            pkHud();
+        }
+
+        function pkSaveBest() {
+            if (pk.score > pk.best) {
+                pk.best = pk.score;
+                try { localStorage.setItem('packBest', String(pk.best)); } catch (e) { /* хранилище недоступно */ }
+            }
+        }
+
+        function pkHud() {
+            elScore.textContent = pk.score;
+            elLevel.textContent = pk.level;
+            elLives.textContent = pk.lives;
+        }
+
+        // ---------- Звук (Web Audio, как в остальной игре) ----------
+        function pkSfx(name) {
+            switch (name) {
+                case 'waka': beep(pk.wakaAlt ? 270 : 200, 0.05, 'square', 0.05); pk.wakaAlt = !pk.wakaAlt; break;
+                case 'power': beep(140, 0.3, 'sine', 0.1); buzz(30); break;
+                case 'ghost': [660, 880, 1100].forEach((f, i) => setTimeout(() => beep(f, 0.07, 'square', 0.08), i * 50)); buzz(20); break;
+                case 'fruit': beep(520, 0.08, 'sine', 0.09); setTimeout(() => beep(780, 0.1, 'sine', 0.09), 80); buzz(25); break;
+                case 'die': [500, 380, 280, 190, 120].forEach((f, i) => setTimeout(() => beep(f, 0.14, 'sawtooth', 0.09), i * 130)); buzz([90, 60, 90]); break;
+            }
+        }
+
+        // ---------- Движение по клеткам ----------
+        // Актёр движется по направлению a.dir; в центре каждой клетки choose(a)
+        // возвращает новое направление (или null — остановиться). Координаты —
+        // в клетках, центр клетки (c, r) — это (c + 0.5, r + 0.5)
+        function pkMoveActor(a, dist, choose) {
+            let guard = 0;
+            while (dist > 1e-9 && guard++ < 100) {
+                const d = PK_DIRS[a.dir];
+                const c = Math.floor(a.x), r = Math.floor(a.y);
+                const atCenter = Math.abs(a.x - (c + 0.5)) < 1e-6 && Math.abs(a.y - (r + 0.5)) < 1e-6;
+                if (atCenter) {
+                    const nd = choose(a);
+                    if (!nd) return false;          // упёрся в стену
+                    if (nd !== a.dir) { a.dir = nd; continue; }
+                    const step = Math.min(dist, 1); // до центра следующей клетки
+                    a.x += d[0] * step; a.y += d[1] * step;
+                    dist -= step;
+                } else {
+                    const cx = c + 0.5, cy = r + 0.5;
+                    const ahead = d[0] ? (cx - a.x) * d[0] : (cy - a.y) * d[1];
+                    const distNext = ahead > 1e-9
+                        ? ahead
+                        : (d[0] ? Math.abs((cx + d[0]) - a.x) : Math.abs((cy + d[1]) - a.y));
+                    const step = Math.min(dist, distNext);
+                    a.x += d[0] * step; a.y += d[1] * step;
+                    dist -= step;
+                }
+                if (a.x < 0) a.x += PK_COLS;
+                else if (a.x >= PK_COLS) a.x -= PK_COLS;
+            }
+            return true;
+        }
+
+        function pkPacChoose(p) {
+            if (pk.want && pkPassableFrom(p.x, p.y, pk.want)) return pk.want;
+            if (pkPassableFrom(p.x, p.y, p.dir)) return p.dir;
+            return null;
+        }
+
+        // ---------- Призраки ----------
+        function pkGhostTarget(g) {
+            if (g.phase === 'eyes') return { c: 13, r: 11 }; // клетка над дверью дома
+            if (pkMode() === 'scatter') return g.scatter;
+            const p = pk.pac, pc = Math.floor(p.x), pr = Math.floor(p.y);
+            switch (g.name) {
+                case 'blinky': return { c: pc, r: pr };
+                case 'pinky': return { c: pc + PK_DIRS[p.dir][0] * 4, r: pr + PK_DIRS[p.dir][1] * 4 };
+                case 'inky': {
+                    const b = pk.ghosts[0];
+                    const ax = pc + PK_DIRS[p.dir][0] * 2, ar = pr + PK_DIRS[p.dir][1] * 2;
+                    return { c: ax * 2 - Math.floor(b.x), r: ar * 2 - Math.floor(b.y) };
+                }
+                default: { // clyde: в 8 клетках от Пака убегает в свой угол
+                    const dd = (pc - Math.floor(g.x)) ** 2 + (pr - Math.floor(g.y)) ** 2;
+                    return dd > 64 ? { c: pc, r: pr } : g.scatter;
+                }
+            }
+        }
+
+        function pkMode() {
+            return PK_MODE_DUR[pk.modeIdx] === undefined ? 'chase' : (pk.modeIdx % 2 === 0 ? 'scatter' : 'chase');
+        }
+
+        function pkGhostChoose(g) {
+            const c = Math.floor(g.x), r = Math.floor(g.y);
+            const options = [];
+            for (const dir of ['u', 'l', 'r', 'd']) { // приоритет оригинала: вверх, влево, вправо, вниз
+                if (dir === PK_OPP[g.dir]) continue;  // разворот на перекрёстке запрещён
+                if (pkPassable(c + PK_DIRS[dir][0], r + PK_DIRS[dir][1])) options.push(dir);
+            }
+            if (options.length === 0) options.push(PK_OPP[g.dir]); // тупик — только назад
+            if (pkIsFright(g)) return options[Math.floor(Math.random() * options.length)];
+            const t = pkGhostTarget(g);
+            let best = Infinity, dir = options[0];
+            for (const d of options) {
+                const dd = (c + PK_DIRS[d][0] + 0.5 - t.c) ** 2 + (r + PK_DIRS[d][1] + 0.5 - t.r) ** 2;
+                if (dd < best - 1e-9) { best = dd; dir = d; }
+            }
+            return dir;
+        }
+
+        function pkIsFright(g) {
+            return pk.frightT > 0 && g.phase !== 'eyes' && g.phase !== 'toDoor' && g.phase !== 'enter';
+        }
+
+        function pkGhostSpeed(g) {
+            if (g.phase === 'eyes') return pk.pacSpeed * 1.7;
+            if (pkIsFright(g)) return pk.pacSpeed * 0.55;
+            return pk.pacSpeed * 0.92;
+        }
+
+        function pkUpdateGhost(g, t) {
+            if (g.phase === 'house') {
+                // покачивание в доме; выход — по таймеру, только когда игра идёт
+                g.y += g.bob * t * 1.4;
+                if (g.y > 14.8) { g.y = 14.8; g.bob = -1; }
+                if (g.y < 14.2) { g.y = 14.2; g.bob = 1; }
+                if (pk.phase === 'play') {
+                    g.houseT -= t;
+                    if (g.houseT <= 0) g.phase = 'leave';
+                }
+                return;
+            }
+            if (g.phase === 'leave') {
+                const sp = pk.pacSpeed * 0.6 * t;
+                if (Math.abs(g.x - 14) > 1e-6) {          // к оси двери
+                    const step = Math.min(sp, Math.abs(g.x - 14));
+                    g.x += Math.sign(14 - g.x) * step;
+                } else if (g.y > 11.5) {                  // вверх сквозь дверь
+                    g.y = Math.max(11.5, g.y - sp);
+                    g.dir = 'u';
+                } else {
+                    g.phase = 'out';
+                    g.dir = Math.random() < 0.5 ? 'l' : 'r';
+                }
+                return;
+            }
+            if (g.phase === 'enter') {                    // глаза спускаются в дом
+                const sp = pk.pacSpeed * t;
+                g.x = 14;
+                if (g.y < 14.5) { g.y = Math.min(14.5, g.y + sp); g.dir = 'd'; }
+                else { g.phase = 'house'; g.houseT = 1.2; }
+                return;
+            }
+            if (g.phase === 'toDoor') {                   // глаза над дверью: войти
+                const sp = pk.pacSpeed * t;
+                if (Math.abs(g.x - 14) > 1e-6) {
+                    const step = Math.min(sp, Math.abs(g.x - 14));
+                    g.x += Math.sign(14 - g.x) * step;
+                    g.dir = g.x < 14 ? 'r' : 'l';
+                } else {
+                    g.phase = 'enter';
+                }
+                return;
+            }
+            // out / eyes — обычное движение по лабиринту
+            const inTunnel = Math.floor(g.y) === 14 && (g.x < 6 || g.x > 22);
+            const sp = pkGhostSpeed(g) * (inTunnel && g.phase !== 'eyes' ? 0.55 : 1);
+            pkMoveActor(g, sp * t, pkGhostChoose);
+            if (g.phase === 'eyes' && Math.floor(g.y) === 11 && (Math.floor(g.x) === 13 || Math.floor(g.x) === 14)) {
+                g.phase = 'toDoor';
+            }
+        }
+
+        // ---------- Пак ----------
+        function pkKeyDir(key) {
+            if (['ArrowLeft', 'a', 'A', 'ф', 'Ф'].includes(key)) return 'l';
+            if (['ArrowRight', 'd', 'D', 'в', 'В'].includes(key)) return 'r';
+            if (['ArrowUp', 'w', 'W', 'ц', 'Ц'].includes(key)) return 'u';
+            if (['ArrowDown', 's', 'S', 'ы', 'Ы'].includes(key)) return 'd';
+            return null;
+        }
+
+        function pkUpdatePac(t) {
+            const p = pk.pac;
+            // удерживаемая клавиша продолжает рулить (стрелки и WASD, включая русскую раскладку)
+            for (const key in keys) {
+                if (!keys[key]) continue;
+                const d = pkKeyDir(key);
+                if (d) pk.want = d;
+            }
+            // мгновенный разворот на 180° — как в оригинале
+            if (pk.want === PK_OPP[p.dir]) { p.dir = pk.want; p.moving = true; }
+            p.moving = pkMoveActor(p, pk.pacSpeed * t, pkPacChoose);
+
+            // съесть точку в текущей клетке
+            const c = Math.floor(p.x), r = Math.floor(p.y);
+            const idx = r * PK_COLS + ((c % PK_COLS) + PK_COLS) % PK_COLS;
+            const v = pk.dots[idx];
+            if (v) {
+                pk.dots[idx] = 0;
+                pk.dotsLeft--;
+                pk.dotsEaten++;
+                pk.score += v === 2 ? 50 : 10;
+                pkHud();
+                pkSfx('waka');
+                if (v === 2) {
+                    pkSfx('power');
+                    pk.frightT = pkFrightDur();
+                    pk.combo = 0;
+                    pk.ghosts.forEach(g => { if (g.phase === 'out') g.dir = PK_OPP[g.dir]; }); // призраки разворачиваются
+                }
+                if (pk.dotsEaten === 70 || pk.dotsEaten === 170) {
+                    pk.fruit = { t: 9, pts: 100 * Math.min(pk.level, 5) };
+                }
+                if (pk.dotsLeft === 0) {
+                    pk.phase = 'clear';
+                    pk.phaseT = 0;
+                    sfx('level');
+                }
+            }
+            // фрукт
+            if (pk.fruit) {
+                pk.fruit.t -= t;
+                if (pk.fruit.t <= 0) pk.fruit = null;
+                else if (Math.abs(p.x - 14) < 0.7 && Math.abs(p.y - 17.5) < 0.7) {
+                    pk.score += pk.fruit.pts;
+                    pk.pops.push({ x: 14, y: 17.5, text: String(pk.fruit.pts), life: 1.1 });
+                    pk.fruit = null;
+                    pkSfx('fruit');
+                    pkHud();
+                }
+            }
+        }
+
+        function pkStartDeath() {
+            pk.phase = 'dying';
+            pk.phaseT = 0;
+            pkSfx('die');
+        }
+
+        // ---------- Шаг режима ----------
+        function pkUpdate(dt) {
+            const t = Math.min(dt / 1000, 0.05);
+            pk.phaseT += t;
+
+            if (pk.phase === 'ready') {
+                pk.ghosts.forEach(g => { if (g.phase === 'house') pkUpdateGhost(g, t); });
+                if (pk.phaseT >= 1.8) { pk.phase = 'play'; pk.phaseT = 0; }
+                return;
+            }
+            if (pk.phase === 'dying') {
+                if (pk.phaseT >= 2) {
+                    pk.lives--;
+                    pkHud();
+                    if (pk.lives <= 0) {
+                        state = 'gameover';
+                        pkSaveBest();
+                        sfx('lose');
+                        showGameOver('Игра окончена', `Счёт: ${pk.score} · Рекорд: ${pk.best}`);
+                    } else {
+                        pkResetPositions();
+                    }
+                }
+                return;
+            }
+            if (pk.phase === 'clear') { // лабиринт мигает, затем следующий уровень
+                if (pk.phaseT >= 2.4) {
+                    pk.level++;
+                    pkHud();
+                    pkBuildLevel();
+                }
+                return;
+            }
+
+            // расписание рассредоточение/преследование — во время страха стоит
+            if (pk.frightT > 0) {
+                pk.frightT -= t;
+                if (pk.frightT <= 0) { pk.frightT = 0; pk.combo = 0; }
+            } else {
+                pk.modeT += t;
+                if (pk.modeT >= PK_MODE_DUR[pk.modeIdx]) {
+                    pk.modeT = 0;
+                    if (pk.modeIdx < PK_MODE_DUR.length - 1) pk.modeIdx++;
+                    pk.ghosts.forEach(g => { if (g.phase === 'out') g.dir = PK_OPP[g.dir]; });
+                }
+            }
+
+            pkUpdatePac(t);
+            pk.ghosts.forEach(g => pkUpdateGhost(g, t));
+
+            // столкновения — одна клетка с Паком (как в оригинале)
+            const pc = Math.floor(pk.pac.x), pr = Math.floor(pk.pac.y);
+            for (const g of pk.ghosts) {
+                if (g.phase !== 'out') continue;
+                if (Math.floor(g.x) === pc && Math.floor(g.y) === pr) {
+                    if (pkIsFright(g)) {
+                        const pts = 200 << pk.combo;
+                        pk.combo = Math.min(pk.combo + 1, 3);
+                        pk.score += pts;
+                        pkHud();
+                        pk.pops.push({ x: g.x, y: g.y, text: String(pts), life: 1.1 });
+                        g.phase = 'eyes';
+                        pkSfx('ghost');
+                    } else {
+                        pkStartDeath();
+                        return;
+                    }
+                }
+            }
+
+            for (let i = pk.pops.length - 1; i >= 0; i--) {
+                pk.pops[i].life -= t;
+                if (pk.pops[i].life <= 0) pk.pops.splice(i, 1);
+            }
+        }
+
+        // ---------- Отрисовка ----------
+        function pkRR(x, y, w, h, rad) {
+            const r = Math.min(rad, w / 2, h / 2);
+            ctx.beginPath();
+            ctx.moveTo(x + r, y);
+            ctx.arcTo(x + w, y, x + w, y + h, r);
+            ctx.arcTo(x + w, y + h, x, y + h, r);
+            ctx.arcTo(x, y + h, x, y, r);
+            ctx.arcTo(x, y, x + w, y, r);
+            ctx.closePath();
+        }
+
+        function pkWallBar(b, horizontal, color) {
+            const x = b.c * PK_TS, y = PK_TOP + b.r * PK_TS;
+            if (horizontal) pkRR(x, y + PK_TS * 0.22, b.len * PK_TS, PK_TS * 0.56, PK_TS * 0.28);
+            else pkRR(x + PK_TS * 0.22, y, PK_TS * 0.56, b.len * PK_TS, PK_TS * 0.28);
+            ctx.fillStyle = color;
+            ctx.fill();
+        }
+
+        function pkDrawMaze(flash) {
+            const col = flash ? '#eef2ff' : '#2b3be8';
+            ctx.save();
+            neon(col, 10);            // ореол
+            pk.bars.h.forEach(b => pkWallBar(b, true, col));
+            pk.bars.v.forEach(b => pkWallBar(b, false, col));
+            pk.bars.iso.forEach(b => {
+                pkRR(b.c * PK_TS + PK_TS * 0.22, PK_TOP + b.r * PK_TS + PK_TS * 0.22, PK_TS * 0.56, PK_TS * 0.56, PK_TS * 0.2);
+                ctx.fillStyle = col; ctx.fill();
+            });
+            ctx.shadowBlur = 0;       // чёткое ядро поверх: пересечения полос не двоятся
+            pk.bars.h.forEach(b => pkWallBar(b, true, col));
+            pk.bars.v.forEach(b => pkWallBar(b, false, col));
+            pk.bars.iso.forEach(b => {
+                pkRR(b.c * PK_TS + PK_TS * 0.22, PK_TOP + b.r * PK_TS + PK_TS * 0.22, PK_TS * 0.56, PK_TS * 0.56, PK_TS * 0.2);
+                ctx.fillStyle = col; ctx.fill();
+            });
+            // дверь дома
+            ctx.fillStyle = '#9aa5d8';
+            ctx.fillRect(13 * PK_TS + PK_TS * 0.12, PK_TOP + 12 * PK_TS + PK_TS * 0.4, 2 * PK_TS - PK_TS * 0.24, PK_TS * 0.2);
+            ctx.restore();
+        }
+
+        function pkDrawDots(now) {
+            ctx.save();
+            const blink = (now * 3.2) % 1 < 0.62; // энержайзеры мигают
+            ctx.fillStyle = '#f4f6ff';
+            ctx.shadowColor = '#f4f6ff';
+            ctx.shadowBlur = 4 * K;
+            ctx.beginPath();
+            for (let r = 0; r < PK_ROWS; r++) {
+                for (let c = 0; c < PK_COLS; c++) {
+                    const v = pk.dots[r * PK_COLS + c];
+                    if (!v) continue;
+                    if (v === 1) {
+                        const x = c * PK_TS + PK_TS / 2, y = PK_TOP + r * PK_TS + PK_TS / 2;
+                        ctx.moveTo(x + PK_TS * 0.11, y);
+                        ctx.arc(x, y, PK_TS * 0.11, 0, Math.PI * 2);
+                    } else if (blink) {
+                        const x = c * PK_TS + PK_TS / 2, y = PK_TOP + r * PK_TS + PK_TS / 2;
+                        ctx.moveTo(x + PK_TS * 0.3, y);
+                        ctx.arc(x, y, PK_TS * 0.3, 0, Math.PI * 2);
+                    }
+                }
+            }
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function pkDrawPac() {
+            if (pk.phase === 'dying' && pk.phaseT > 1.6) return;
+            const p = pk.pac;
+            const px = p.x * PK_TS, py = PK_TOP + p.y * PK_TS;
+            const R = PK_TS * 0.68;
+            let mouth;
+            if (pk.phase === 'dying') mouth = Math.min(Math.PI - 0.06, 0.25 + (pk.phaseT / 1.6) * (Math.PI - 0.3));
+            else if (!p.moving) mouth = 0.28;
+            else mouth = 0.06 + 0.26 * (0.5 + 0.5 * Math.sin(performance.now() * 0.016));
+            const ang = { r: 0, d: Math.PI / 2, l: Math.PI, u: -Math.PI / 2 }[p.dir];
+            ctx.save();
+            ctx.translate(px, py);
+            ctx.rotate(ang);
+            neon('#f7b71d', 10);
+            ctx.fillStyle = '#f7b71d';
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.arc(0, 0, R, mouth, Math.PI * 2 - mouth);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function pkDrawGhost(g, now) {
+            if (pk.phase === 'dying' && pk.phaseT > 0.4) return;
+            const px = g.x * PK_TS, py = PK_TOP + g.y * PK_TS;
+            const R = PK_TS * 0.62;
+            const fright = pkIsFright(g);
+            const eyesOnly = g.phase === 'eyes' || g.phase === 'toDoor' || g.phase === 'enter';
+            const flash = fright && pk.frightT < 2 && Math.floor(pk.frightT * 5) % 2 === 0;
+            const body = eyesOnly ? null : fright ? (flash ? '#f2f4ff' : '#212acc') : g.color;
+            if (body) {
+                ctx.save();
+                neon(body, 10);
+                ctx.fillStyle = body;
+                ctx.beginPath();
+                ctx.arc(px, py - R * 0.12, R, Math.PI, 0);
+                ctx.lineTo(px + R, py + R * 0.78);
+                // юбка: три зубца, два кадра волн — как в оригинале
+                const feet = Math.floor(now * 8) % 2 === 0;
+                const wig = feet ? R * 0.26 : R * 0.1;
+                for (let i = 1; i <= 6; i++) {
+                    ctx.lineTo(px + R - (R * 2) * (i / 6), py + R * 0.78 - (i % 2 === 1 ? wig : 0));
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            }
+            if (fright && !eyesOnly) {
+                // испуганное лицо: белые точки и зигзаг рта
+                const fc = flash ? '#ff3352' : '#f2f4ff';
+                ctx.save();
+                ctx.fillStyle = fc;
+                ctx.beginPath();
+                ctx.arc(px - R * 0.32, py - R * 0.18, R * 0.12, 0, Math.PI * 2);
+                ctx.moveTo(px + R * 0.2, py - R * 0.18);
+                ctx.arc(px + R * 0.32, py - R * 0.18, R * 0.12, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = fc;
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                for (let i = 0; i <= 6; i++) {
+                    const x = px - R * 0.55 + (R * 1.1) * (i / 6);
+                    const y = py + R * 0.3 + (i % 2 === 0 ? 0 : R * 0.14);
+                    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+                ctx.restore();
+                return;
+            }
+            // глаза (обычные и у «глаз») — зрачки смотрят по направлению
+            const d = PK_DIRS[g.dir] || [0, 0];
+            ctx.save();
+            ctx.fillStyle = '#f4f6ff';
+            ctx.beginPath();
+            ctx.ellipse(px - R * 0.32 + d[0] * R * 0.1, py - R * 0.16 + d[1] * R * 0.12, R * 0.22, R * 0.29, 0, 0, Math.PI * 2);
+            ctx.moveTo(px + R * 0.32 + d[0] * R * 0.1 + R * 0.22, py - R * 0.16 + d[1] * R * 0.12);
+            ctx.ellipse(px + R * 0.32 + d[0] * R * 0.1, py - R * 0.16 + d[1] * R * 0.12, R * 0.22, R * 0.29, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#2233cc';
+            ctx.beginPath();
+            ctx.arc(px - R * 0.32 + d[0] * R * 0.22, py - R * 0.16 + d[1] * R * 0.24, R * 0.13, 0, Math.PI * 2);
+            ctx.moveTo(px + R * 0.32 + d[0] * R * 0.22 + R * 0.13, py - R * 0.16 + d[1] * R * 0.24);
+            ctx.arc(px + R * 0.32 + d[0] * R * 0.22, py - R * 0.16 + d[1] * R * 0.24, R * 0.13, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function pkRender() {
+            const now = performance.now() * 0.001;
+            ctx.fillStyle = '#0b0e26'; // тёмно-синее поле с картинки — тема не меняет
+            ctx.fillRect(-20, -20, W + 40, H + 40);
+            pkDrawMaze(pk.phase === 'clear' && Math.floor(pk.phaseT * 4) % 2 === 0);
+            pkDrawDots(now);
+
+            // фрукт под домом
+            if (pk.fruit) {
+                const fx = 14 * PK_TS, fy = PK_TOP + 17.5 * PK_TS;
+                ctx.save();
+                neon('#ff3352', 8);
+                ctx.fillStyle = '#ff3352';
+                ctx.beginPath();
+                ctx.arc(fx - PK_TS * 0.16, fy + PK_TS * 0.1, PK_TS * 0.2, 0, Math.PI * 2);
+                ctx.moveTo(fx + PK_TS * 0.36, fy + PK_TS * 0.1);
+                ctx.arc(fx + PK_TS * 0.16, fy + PK_TS * 0.1, PK_TS * 0.2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#2ee6a8';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(fx - PK_TS * 0.16, fy);
+                ctx.quadraticCurveTo(fx, fy - PK_TS * 0.34, fx + PK_TS * 0.3, fy - PK_TS * 0.3);
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            pk.ghosts.forEach(g => pkDrawGhost(g, now));
+            pkDrawPac();
+
+            // всплывающие очки (за призрака, за фрукт)
+            ctx.save();
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.font = 'bold 13px "Courier New", monospace';
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#2ee6a8';
+            pk.pops.forEach(pp => {
+                ctx.globalAlpha = Math.min(1, pp.life * 2);
+                ctx.fillText(pp.text, pp.x * PK_TS, PK_TOP + pp.y * PK_TS - (1.1 - pp.life) * 14);
+            });
+            ctx.restore();
+
+            // «ГОТОВЫ?» — как READY! в оригинале
+            if (pk.phase === 'ready') {
+                ctx.save();
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.font = 'bold 18px "Courier New", monospace';
+                neon('#f7b71d', 8);
+                ctx.fillStyle = '#f7b71d';
+                ctx.fillText('ГОТОВЫ?', 14 * PK_TS, PK_TOP + 17.5 * PK_TS);
+                ctx.restore();
+            }
+        }
+
+        // ===== ЗАПУСК =====
+        //Boot переехал сюда из part6: к первому кадру режим PackMan уже определён
+        showMainMenu();
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
